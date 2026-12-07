@@ -17,7 +17,7 @@ export const buildAttendanceCsv = (records: TeacherAttendanceRecord[]): string =
   return [headers, ...rows].map((row) => row.map(escapeCsvValue).join(',')).join('\r\n')
 }
 
-export const downloadAttendanceCsv = (records: TeacherAttendanceRecord[], filename = 'attendance-export.csv'): void => {
+export const downloadAttendanceCsv = (records: TeacherAttendanceRecord[], filename = 'aura-attendance-export.csv'): void => {
   if (typeof document === 'undefined') return
 
   const blob = new Blob([buildAttendanceCsv(records)], { type: 'text/csv;charset=utf-8;' })

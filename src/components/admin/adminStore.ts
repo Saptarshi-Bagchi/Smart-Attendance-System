@@ -2,10 +2,11 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { AdminData, Assignment, AttendanceRecord, Student } from './adminTypes';
 import { defaultAdminData } from './adminTypes';
 
-const STORAGE_KEY = 'attendly-admin-data-v1';
+const STORAGE_KEY = 'aura-admin-data-v1';
+const LEGACY_STORAGE_KEY = 'attendly-admin-data-v1';
 const makeId = (prefix: string): string => `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
-const loadData = (): AdminData => { if (typeof window === 'undefined') return clone(defaultAdminData); try { const parsed = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? 'null') as Partial<AdminData> | null; return parsed ? { ...clone(defaultAdminData), ...parsed, students: parsed.students ?? defaultAdminData.students, attendance: parsed.attendance ?? defaultAdminData.attendance, assignments: parsed.assignments ?? defaultAdminData.assignments, profile: { ...defaultAdminData.profile, ...(parsed.profile ?? {}) } } : clone(defaultAdminData); } catch { return clone(defaultAdminData); } };
+const loadData = (): AdminData => { if (typeof window === 'undefined') return clone(defaultAdminData); try { const current = window.localStorage.getItem(STORAGE_KEY); const legacy = current ? null : window.localStorage.getItem(LEGACY_STORAGE_KEY); if (legacy) window.localStorage.setItem(STORAGE_KEY, legacy); const parsed = JSON.parse(current ?? legacy ?? 'null') as Partial<AdminData> | null; return parsed ? { ...clone(defaultAdminData), ...parsed, students: parsed.students ?? defaultAdminData.students, attendance: parsed.attendance ?? defaultAdminData.attendance, assignments: parsed.assignments ?? defaultAdminData.assignments, profile: { ...defaultAdminData.profile, ...(parsed.profile ?? {}) } } : clone(defaultAdminData); } catch { return clone(defaultAdminData); } };
 
 export const useAdminData = () => {
   const [data, setData] = useState<AdminData>(loadData);

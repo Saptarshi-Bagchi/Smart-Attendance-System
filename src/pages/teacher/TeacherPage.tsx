@@ -47,7 +47,7 @@ export function TeacherPage({ data = demoTeacherPageData, onSave }: TeacherPageP
 
   const exportRecords = () => {
     const dateLabel = filters.date || 'attendance'
-    downloadAttendanceCsv(visibleRecords, `attendance-${dateLabel}.csv`)
+    downloadAttendanceCsv(visibleRecords, `aura-attendance-${dateLabel}.csv`)
   }
 
   return (
