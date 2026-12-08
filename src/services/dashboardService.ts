@@ -1,35 +1,208 @@
+import { ROUTINE_FACULTY, ROUTINE_SLOTS, timeToMinutes, type RoutineDay } from './routineService.ts';
+
 export const ATTENDANCE_THRESHOLD = 75;
-export const SECTIONS = ['A', 'B', 'C', 'D'] as const;
+export const SECTIONS = ['24E1Q1', 'B', 'C', 'D'] as const;
 export type Section = typeof SECTIONS[number];
 export type AttendanceStatus = 'Present' | 'Absent';
+export type AttendanceClassType = 'Lecture' | 'Lab';
 export type Role = 'Teacher' | 'Student';
 export type Subject = { code: string; name: string; teacherId: string; teacherName: string };
 export type Student = { id: string; roll: string; name: string; section: Section; enrollments: string[] };
 export type Account = { id: string; name: string; role: Role; subjectCode?: string; studentId?: string };
-export type AttendanceRecord = { id: string; studentId: string; subjectCode: string; date: string; period: number; status: AttendanceStatus };
+export type AttendanceRecord = { id: string; studentId: string; subjectCode: string; date: string; period: number; startTime?: string; status: AttendanceStatus; classType: AttendanceClassType };
 
 export const SUBJECTS: Subject[] = [
-  ['AITW', 'Applied Internet of Things Workshop', 't1', 'Aisha Rao'], ['SPIU', 'System Programming in UNIX', 't2', 'Rohan Mehta'], ['UOSD', 'UNIX Operating System Design', 't3', 'Neha Kapoor'], ['IPS', 'Intermediate Programming Skills', 't4', 'Vikram Shah'], ['IES', 'Introduction to Environmental Studies', 't5', 'Sara Khan'], ['RVC', 'Robotics, Vision & Control', 't6', 'Arjun Nair'], ['CNC', 'Computer Network: Concepts', 't7', 'Maya Iyer'],
+  ['AITW', 'Applied Internet of Things Workshop', 'teacher-aitw', ROUTINE_FACULTY.AITW],
+  ['SPIU', 'System Programming in UNIX', 'teacher-spiu', ROUTINE_FACULTY.SPIU],
+  ['UOSD', 'UNIX Operating System Design', 'teacher-uosd', ROUTINE_FACULTY.UOSD],
+  ['IPS', 'Intermediate Programming Skills', 'teacher-ips', ROUTINE_FACULTY.IPS],
+  ['IES', 'Introduction to Environmental Studies', 'teacher-ies', ROUTINE_FACULTY.IES],
+  ['RVC', 'Robotics, Vision & Control', 'teacher-rvc', ROUTINE_FACULTY.RVC],
+  ['CNC', 'Computer Network: Concepts', 'teacher-cnc', ROUTINE_FACULTY.CNC],
 ].map(([code, name, teacherId, teacherName]) => ({ code, name, teacherId, teacherName }));
+
 const firstNames = ['Aarav','Diya','Kabir','Ananya','Vivaan','Myra','Arjun','Sara','Rohan','Ishita','Advik','Meera','Neel','Kiara','Reyansh','Tara','Ved','Aanya','Kian','Nisha'];
 const lastNames = ['Sharma','Patel','Singh','Iyer','Mehta','Gupta','Nair','Khan','Das','Rao','Jain','Joshi'];
-export const STUDENTS: Student[] = Array.from({ length: 120 }, (_, i) => ({ id: `s${i + 1}`, roll: `${SECTIONS[Math.floor(i / 30)]}-${String((i % 30) + 1).padStart(2, '0')}`, name: `${firstNames[i % firstNames.length]} ${lastNames[(i * 3) % lastNames.length]}`, section: SECTIONS[Math.floor(i / 30)], enrollments: SUBJECTS.map((subject) => subject.code) }));
-export const ACCOUNTS: Account[] = [...SUBJECTS.map((subject) => ({ id: subject.teacherId, name: subject.teacherName, role: 'Teacher' as const, subjectCode: subject.code })), ...STUDENTS.slice(0, 4).map((student) => ({ id: `student-${student.id}`, name: student.name, role: 'Student' as const, studentId: student.id }))];
-const dateForOffset = (offset: number) => { const date = new Date(); date.setHours(12, 0, 0, 0); date.setDate(date.getDate() - offset); return date.toISOString().slice(0, 10); };
-const storageKey = 'attendance-dashboard-v4-records';
-const classDates = Array.from({ length: 45 }, (_, day) => dateForOffset(day)).filter((date) => new Date(`${date}T12:00:00`).getDay() !== 0).slice(0, 30);
-const createSeedRecords = (): AttendanceRecord[] => STUDENTS.flatMap((student, studentIndex) => student.enrollments.flatMap((subjectCode, subjectIndex) => classDates.map((date, day) => ({ id: `${student.id}-${subjectCode}-${date}-1`, studentId: student.id, subjectCode, date, period: 1, status: ((studentIndex * 5 + subjectIndex * 7 + day * 3) % 17 < 3 ? 'Absent' : 'Present') as AttendanceStatus }))));
-let records: AttendanceRecord[] = (() => { try { const stored = localStorage.getItem(storageKey); return stored ? JSON.parse(stored) : createSeedRecords(); } catch { return createSeedRecords(); } })();
-const persist = () => localStorage.setItem(storageKey, JSON.stringify(records));
+const firstSectionNames = ['Saptarshi Bagchi', 'Mohammed Junaid Abedin', 'Sainandan Bose'];
+export const STUDENTS: Student[] = Array.from({ length: 120 }, (_, i) => ({
+  id: `s${i + 1}`,
+  roll: `${SECTIONS[Math.floor(i / 30)]}-${String((i % 30) + 1).padStart(2, '0')}`,
+  name: i < firstSectionNames.length ? firstSectionNames[i] : `${firstNames[i % firstNames.length]} ${lastNames[(i * 3) % lastNames.length]}`,
+  section: SECTIONS[Math.floor(i / 30)],
+  enrollments: SUBJECTS.map((subject) => subject.code),
+}));
+export const ACCOUNTS: Account[] = [
+  ...SUBJECTS.map((subject) => ({ id: subject.teacherId, name: subject.teacherName, role: 'Teacher' as const, subjectCode: subject.code })),
+  ...SECTIONS.map((section) => STUDENTS.find((student) => student.section === section)!).map((student) => ({ id: `student-${student.id}`, name: student.name, role: 'Student' as const, studentId: student.id })),
+];
+
+export const ATTENDANCE_START_DATE = '2026-07-01';
+export const ATTENDANCE_RANDOM_SEED = 240126;
+export const MAIN_SECTION_CLASS_TOTALS = { AITW: 40, CNC: 38, UOSD: 36, SPIU: 34, RVC: 33, IPS: 32, IES: 30 } as const;
+const storageKey = 'attendance-dashboard-routine-v2-overrides';
+const resetKey = 'attendance-dashboard-routine-v2-reset';
+const legacyKey = 'attendance-dashboard-v4-records';
+
+function resetLegacyMockDataOnce() {
+  try {
+    if (localStorage.getItem(resetKey) !== 'done') {
+      localStorage.removeItem?.(legacyKey);
+      localStorage.removeItem?.('attendance-dashboard-v5-routine-records');
+      localStorage.removeItem?.('attendance-dashboard-routine-v1-overrides');
+      localStorage.setItem(resetKey, 'done');
+    }
+  } catch { /* Storage may be unavailable in a restricted browser context. */ }
+}
+resetLegacyMockDataOnce();
+
+const dateKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+const weekday: Record<number, RoutineDay> = { 1: 'Mon', 2: 'Tue', 3: 'Wed', 4: 'Thu', 5: 'Fri', 6: 'Sat' };
+const seededUnit = (seed: string) => {
+  let hash = ATTENDANCE_RANDOM_SEED;
+  for (const char of seed) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
+  return (hash >>> 0) / 4294967296;
+};
+
+function attendanceTarget(studentIndex: number, subjectIndex: number, progress: number) {
+  const variation = (((studentIndex * 3 + subjectIndex * 5) % 5) - 2) * 0.01;
+  switch (studentIndex % 6) {
+    case 0: return 0.94 + variation;
+    case 1: return 0.84 + variation;
+    case 2: return 0.73 + ((studentIndex + subjectIndex) % 5) * 0.01;
+    case 3: return 0.57 + Math.abs(variation);
+    case 4: return Math.min(0.97, 0.54 + progress * 0.43 + variation);
+    default: return Math.max(0.55, 0.98 - progress * 0.42 + variation);
+  }
+}
+
+export function generateAttendanceRecords(now = new Date()): AttendanceRecord[] {
+  const [startYear, startMonth, startDay] = ATTENDANCE_START_DATE.split('-').map(Number);
+  const start = new Date(startYear, startMonth - 1, startDay, 0, 0, 0, 0);
+  const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+  const span = Math.max(1, endOfToday.getTime() - start.getTime());
+  const scheduledHours = new Map<string, Array<{ date: string; period: number; startTime: string; classType: AttendanceClassType; progress: number }>>();
+  for (const day = new Date(start); day <= endOfToday; day.setDate(day.getDate() + 1)) {
+    const dayName = weekday[day.getDay()];
+    if (!dayName) continue;
+    const key = dateKey(day);
+    const progress = Math.max(0, Math.min(1, (new Date(`${key}T12:00:00`).getTime() - start.getTime()) / span));
+    const slots = ROUTINE_SLOTS.filter((slot) => slot.day === dayName);
+    for (const slot of slots) {
+      const from = timeToMinutes(slot.start);
+      const to = timeToMinutes(slot.end);
+      for (let classStart = from; classStart + 60 <= to; classStart += 60) {
+        const classEnd = classStart + 60;
+        const endsAt = new Date(day.getFullYear(), day.getMonth(), day.getDate(), Math.floor(classEnd / 60), classEnd % 60);
+        if (endsAt > now) continue;
+        const period = Math.floor(classStart / 60);
+        const classType: AttendanceClassType = slot.isLab ? 'Lab' : 'Lecture';
+        const groupKey = `${slot.section}|${slot.subjectCode}`;
+        const hours = scheduledHours.get(groupKey) ?? [];
+        hours.push({ date: key, period, startTime: `${String(Math.floor(classStart / 60)).padStart(2, '0')}:${String(classStart % 60).padStart(2, '0')}`, classType, progress });
+        scheduledHours.set(groupKey, hours);
+      }
+    }
+  }
+
+  const result: AttendanceRecord[] = [];
+  for (const section of SECTIONS) {
+    for (const [subjectIndex, subject] of SUBJECTS.entries()) {
+      const groupKey = `${section}|${subject.code}`;
+      const available = scheduledHours.get(groupKey) ?? [];
+      const targetCount = section === '24E1Q1'
+        ? MAIN_SECTION_CLASS_TOTALS[subject.code as keyof typeof MAIN_SECTION_CLASS_TOTALS]
+        : 30 + Math.floor(seededUnit(`section-count|${section}|${subject.code}`) * 11);
+      if (available.length < targetCount) throw new Error(`Only ${available.length} valid classes are available for ${section} ${subject.code}; ${targetCount} requested.`);
+      const selected = Array.from({ length: targetCount }, (_, index) => available[Math.floor(((index + 0.5) * available.length) / targetCount)]);
+      for (const [studentIndexInSection, student] of STUDENTS.filter((item) => item.section === section).entries()) {
+        if (!student.enrollments.includes(subject.code)) continue;
+        const studentIndex = Number(student.id.slice(1)) - 1;
+        for (const occurrence of selected) {
+          const id = `${student.id}-${subject.code}-${occurrence.date}-${occurrence.period}`;
+          const target = attendanceTarget(studentIndex, subjectIndex, occurrence.progress);
+          result.push({
+            id, studentId: student.id, subjectCode: subject.code, date: occurrence.date,
+            period: occurrence.period, startTime: occurrence.startTime, classType: occurrence.classType,
+            status: seededUnit(`${student.id}|${subject.code}|${occurrence.date}|${occurrence.startTime}|${studentIndexInSection}`) < target ? 'Present' : 'Absent',
+          });
+        }
+      }
+    }
+  }
+
+  const borderlineGroups = new Map<string, AttendanceRecord[]>();
+  for (const record of result) {
+    const studentIndex = Number(record.studentId.slice(1)) - 1;
+    if (studentIndex % 6 !== 2) continue;
+    const groupKey = `${record.studentId}|${record.subjectCode}`;
+    const group = borderlineGroups.get(groupKey) ?? [];
+    group.push(record);
+    borderlineGroups.set(groupKey, group);
+  }
+  for (const [groupKey, group] of borderlineGroups) {
+    const [studentId, subjectCode] = groupKey.split('|');
+    const studentIndex = Number(studentId.slice(1)) - 1;
+    const subjectIndex = SUBJECTS.findIndex((subject) => subject.code === subjectCode);
+    const presentCount = Math.round(group.length * attendanceTarget(studentIndex, subjectIndex, 0.5));
+    group.sort((a, b) => seededUnit(`${ATTENDANCE_RANDOM_SEED}|${a.id}`) - seededUnit(`${ATTENDANCE_RANDOM_SEED}|${b.id}`));
+    group.forEach((record, index) => { record.status = index < presentCount ? 'Present' : 'Absent'; });
+  }
+
+  for (const [studentId, attendedCount] of [['s1', 25], ['s2', 24], ['s3', 26]] as const) {
+    const uosdRecords = result.filter((record) => record.studentId === studentId && record.subjectCode === 'UOSD')
+      .sort((a, b) => seededUnit(`UOSD-exact|${ATTENDANCE_RANDOM_SEED}|${a.id}`) - seededUnit(`UOSD-exact|${ATTENDANCE_RANDOM_SEED}|${b.id}`));
+    if (uosdRecords.length !== 36) throw new Error(`Expected 36 UOSD classes for ${studentId}; found ${uosdRecords.length}.`);
+    uosdRecords.forEach((record, index) => { record.status = index < attendedCount ? 'Present' : 'Absent'; });
+  }
+  return result;
+}
+
+function readOverrides(): AttendanceRecord[] {
+  try {
+    const stored = localStorage.getItem(storageKey);
+    const parsed = stored ? JSON.parse(stored) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch { return []; }
+}
+
+const generatedRecords = generateAttendanceRecords();
+let overrides = readOverrides();
+const overrideIds = new Set(overrides.map((record) => record.id));
+let records: AttendanceRecord[] = [
+  ...generatedRecords.filter((record) => !overrideIds.has(record.id)),
+  ...overrides,
+];
+const persist = () => { try { localStorage.setItem(storageKey, JSON.stringify(overrides)); } catch { /* Keep current edits in memory if storage is full or blocked. */ } };
+
 export const getSubject = (code: string) => SUBJECTS.find((subject) => subject.code === code) ?? SUBJECTS[0];
 export const getStudent = (id: string) => STUDENTS.find((student) => student.id === id) ?? STUDENTS[0];
 export const getRecords = (subjectCode: string, studentIds?: string[]) => records.filter((record) => record.subjectCode === subjectCode && (!studentIds || studentIds.includes(record.studentId)));
-export const getStats = (subjectCode: string, studentIds?: string[]) => { const scoped = getRecords(subjectCode, studentIds); const held = new Set(scoped.map((record) => `${record.date}-${record.period}`)).size; const attended = scoped.filter((record) => record.status === 'Present').length; return { attended, held, percentage: held ? Math.round((attended / held) * 100) : 0 }; };
-export const saveAttendance = (subjectCode: string, section: Section, date: string, period: number, status: AttendanceStatus) => { STUDENTS.filter((student) => student.section === section).forEach((student) => setRecord(student.id, subjectCode, date, period, status)); persist(); };
-export const setRecord = (studentId: string, subjectCode: string, date: string, period: number, status: AttendanceStatus) => { const id = `${studentId}-${subjectCode}-${date}-${period}`; const index = records.findIndex((record) => record.id === id); const next = { id, studentId, subjectCode, date, period, status }; if (index >= 0) records[index] = next; else records.push(next); persist(); };
+export const getStats = (subjectCode: string, studentIds?: string[]) => {
+  const scoped = getRecords(subjectCode, studentIds);
+  const held = new Set(scoped.map((record) => `${record.date}-${record.period}`)).size;
+  const attended = scoped.filter((record) => record.status === 'Present').length;
+  const percentage = scoped.length ? Math.round((attended / scoped.length) * 100) : 0;
+  return { attended, held, percentage };
+};
+export const saveAttendance = (subjectCode: string, section: Section, date: string, period: number, status: AttendanceStatus) => {
+  STUDENTS.filter((student) => student.section === section).forEach((student) => setRecord(student.id, subjectCode, date, period, status));
+};
+export const setRecord = (studentId: string, subjectCode: string, date: string, period: number, status: AttendanceStatus, classType: AttendanceClassType = 'Lecture') => {
+  const id = `${studentId}-${subjectCode}-${date}-${period}`;
+  const previous = records.find((record) => record.id === id);
+  const next = { id, studentId, subjectCode, date, period, startTime: previous?.startTime, status, classType: previous?.classType ?? classType };
+  const index = records.findIndex((record) => record.id === id);
+  if (index >= 0) records[index] = next;
+  else records.push(next);
+  overrides = [...overrides.filter((record) => record.id !== id), next];
+  persist();
+};
 export const getAttendanceGuidance = (attended: number, held: number) => {
   if (held <= 0) return { kind: 'none' as const, value: 0 };
   if (attended / held >= ATTENDANCE_THRESHOLD / 100) return { kind: 'miss' as const, value: Math.max(0, Math.floor(attended / (ATTENDANCE_THRESHOLD / 100) - held)) };
   return { kind: 'attend' as const, value: Math.ceil((ATTENDANCE_THRESHOLD * held - 100 * attended) / (100 - ATTENDANCE_THRESHOLD)) };
 };
-export const subjectGuidance = (studentId: string, subjectCode: string) => { const stats = getStats(subjectCode, [studentId]); return getAttendanceGuidance(stats.attended, stats.held); };
+export const subjectGuidance = (studentId: string, subjectCode: string) => {
+  const stats = getStats(subjectCode, [studentId]);
+  return getAttendanceGuidance(stats.attended, stats.held);
+};
