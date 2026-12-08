@@ -27,20 +27,20 @@ const firstSectionNames = ['Saptarshi Bagchi', 'Mohammed Junaid Abedin', 'Sainan
 export const STUDENTS: Student[] = Array.from({ length: 120 }, (_, i) => ({
   id: `s${i + 1}`,
   roll: `${SECTIONS[Math.floor(i / 30)]}-${String((i % 30) + 1).padStart(2, '0')}`,
-  name: i < firstSectionNames.length ? firstSectionNames[i] : `${firstNames[i % firstNames.length]} ${lastNames[(i * 3) % lastNames.length]}`,
+  name: i < firstSectionNames.length ? firstSectionNames[i] : `${firstNames[i % firstNames.length]} ${lastNames[(i * 3 + Math.floor(i / firstNames.length)) % lastNames.length]}`,
   section: SECTIONS[Math.floor(i / 30)],
   enrollments: SUBJECTS.map((subject) => subject.code),
 }));
 export const ACCOUNTS: Account[] = [
   ...SUBJECTS.map((subject) => ({ id: subject.teacherId, name: subject.teacherName, role: 'Teacher' as const, subjectCode: subject.code })),
-  ...SECTIONS.map((section) => STUDENTS.find((student) => student.section === section)!).map((student) => ({ id: `student-${student.id}`, name: student.name, role: 'Student' as const, studentId: student.id })),
+  ...STUDENTS.slice(0, 3).map((student) => ({ id: `student-${student.id}`, name: student.name, role: 'Student' as const, studentId: student.id })),
 ];
 
 export const ATTENDANCE_START_DATE = '2026-07-01';
 export const ATTENDANCE_RANDOM_SEED = 240126;
 export const MAIN_SECTION_CLASS_TOTALS = { AITW: 40, CNC: 38, UOSD: 36, SPIU: 34, RVC: 33, IPS: 32, IES: 30 } as const;
-const storageKey = 'attendance-dashboard-routine-v2-overrides';
-const resetKey = 'attendance-dashboard-routine-v2-reset';
+const storageKey = 'attendance-dashboard-routine-v3-overrides';
+const resetKey = 'attendance-dashboard-routine-v3-reset';
 const legacyKey = 'attendance-dashboard-v4-records';
 
 function resetLegacyMockDataOnce() {
@@ -49,6 +49,9 @@ function resetLegacyMockDataOnce() {
       localStorage.removeItem?.(legacyKey);
       localStorage.removeItem?.('attendance-dashboard-v5-routine-records');
       localStorage.removeItem?.('attendance-dashboard-routine-v1-overrides');
+      localStorage.removeItem?.('attendance-dashboard-routine-v2-overrides');
+      localStorage.removeItem?.('attendance-dashboard-routine-v3-overrides');
+      localStorage.removeItem?.('attendance-account');
       localStorage.setItem(resetKey, 'done');
     }
   } catch { /* Storage may be unavailable in a restricted browser context. */ }

@@ -1,64 +1,70 @@
 import { useMemo } from 'react';
-import { CalendarDays, Clock3, MapPin, UserRound } from 'lucide-react';
-import { getSubject } from '../services/dashboardService';
+import { CalendarDays } from 'lucide-react';
 import { getRoutineForSection, getRoutineForTeacher, ROUTINE_DAYS, timeToMinutes, type RoutineDay, type RoutineSlot } from '../services/routineService';
 
-function dayName(date: Date): RoutineDay {
-  return (['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][date.getDay()]) as RoutineDay;
+const WEEKDAY_NAMES: Record<RoutineDay, string> = {
+  Sun: 'Sunday',
+  Mon: 'Monday', Tue: 'Tuesday', Wed: 'Wednesday', Thu: 'Thursday', Fri: 'Friday', Sat: 'Saturday',
+};
+
+const TIME_COLUMNS = [
+  { start: '08:00', end: '09:00' }, { start: '09:00', end: '10:00' },
+  { start: '10:00', end: '11:00' }, { start: '11:00', end: '12:00' },
+  { start: '12:00', end: '13:00' }, { start: '13:50', end: '14:50' },
+  { start: '14:50', end: '15:50' }, { start: '15:50', end: '16:50' },
+  { start: '16:50', end: '17:50' }, { start: '17:50', end: '18:50' },
+];
+
+function minutes(time: string) {
+  const [hours, mins] = time.split(':').map(Number);
+  return hours * 60 + mins;
 }
 
-function currentAndNext(slots: RoutineSlot[], now: Date) {
-  const today = dayName(now);
-  const minute = now.getHours() * 60 + now.getMinutes();
-  const todaysSlots = slots.filter((slot) => slot.day === today).sort((a, b) => timeToMinutes(a.start) - timeToMinutes(b.start));
-  const current = todaysSlots.filter((slot) => timeToMinutes(slot.start) <= minute && timeToMinutes(slot.end) > minute);
-  const nextToday = todaysSlots.find((slot) => timeToMinutes(slot.start) > minute);
-  const next = nextToday ?? ROUTINE_DAYS.slice(1).map((_, offset) => ROUTINE_DAYS[(ROUTINE_DAYS.indexOf(today) + offset + 1) % ROUTINE_DAYS.length])
-    .map((day) => slots.filter((slot) => slot.day === day).sort((a, b) => timeToMinutes(a.start) - timeToMinutes(b.start))[0])
-    .find(Boolean);
-  return { current, next };
+function durationInHours(slot: RoutineSlot) {
+  return Math.max(1, Math.round((timeToMinutes(slot.end) - timeToMinutes(slot.start)) / 60));
 }
 
-function RoutineSlotCard({ slot, highlighted = false }: { slot: RoutineSlot; highlighted?: boolean }) {
-  const subject = getSubject(slot.subjectCode);
-  return <article className={`routine-slot${highlighted ? ' is-current' : ''}`}>
-    <div className="routine-slot-top"><time>{slot.start}–{slot.end}</time>{slot.isSample && <span className="routine-sample">Sample</span>}</div>
-    <strong className={`routine-subject routine-${slot.subjectCode.toLowerCase()}`}>{slot.subjectCode}</strong>
-    <span className="routine-subject-name">{subject.name}</span>
-    {slot.section !== '24E1Q1' && <span className="routine-section">Section {slot.section}</span>}
-    <span className="routine-meta"><MapPin size={13}/>{slot.room}</span>
-    <span className="routine-meta"><UserRound size={13}/>{slot.teacher}</span>
-  </article>;
+function RoutineCell({ slots, span }: { slots: RoutineSlot[]; span: number }) {
+  return <td colSpan={span} className={slots.length ? 'routine-filled-cell' : 'routine-empty-cell'}>
+    {slots.map((slot) => <div className="routine-cell-class" key={slot.id}>
+      <strong>{slot.subjectCode}</strong>
+      <span>{slot.room}</span>
+      {slot.section !== '24E1Q1' && <small>Section {slot.section}</small>}
+      {slot.isSample && <small className="routine-sample-tag">Sample</small>}
+    </div>)}
+  </td>;
 }
 
 export function RoutinePage({ section, subjectCode }: { section?: string; subjectCode?: string }) {
-  const now = new Date();
-  const day = dayName(now);
   const isTeacher = Boolean(subjectCode);
-  const slots = useMemo(() => (subjectCode ? getRoutineForTeacher(subjectCode) : getRoutineForSection(section || '24E1Q1')),
+  const slots = useMemo(() => subjectCode ? getRoutineForTeacher(subjectCode) : getRoutineForSection(section || '24E1Q1'),
     [section, subjectCode]);
-  const { current, next } = currentAndNext(slots, now);
   const title = isTeacher ? `${subjectCode} weekly teaching routine` : 'Your weekly routine';
+  const dateLabel = new Intl.DateTimeFormat('en-GB', {
+    weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
+  }).format(new Date());
+  const faculty = [...new Map(slots.map((slot) => [slot.subjectCode, slot.teacher])).entries()]
+    .sort(([codeA], [codeB]) => codeA.localeCompare(codeB));
+
   return <div className="content routine-page">
+    <div className="routine-date"><CalendarDays size={18} aria-hidden="true"/><time>{dateLabel}</time></div>
     <div className="page-intro"><div><p className="eyebrow">{isTeacher ? 'TEACHER SCHEDULE' : `STUDENT ROUTINE · SECTION ${section}`}</p><h2>{title}</h2><p className="muted">5th semester B.Tech · Odd Semester 2026 · Room E-408 · Lab sessions in CNC Comp Lab</p></div></div>
-    <div className="routine-summary">
-      <section className="routine-summary-card"><span className="eyebrow">{current.length ? 'HAPPENING NOW' : 'TODAY'}</span>
-        {current.length ? current.map((slot) => <div className="routine-highlight" key={slot.id}><b>{slot.subjectCode} · Section {slot.section}</b><span>{slot.start}–{slot.end} · {slot.room}</span><small>{slot.teacher}</small></div>) : <strong>{day === 'Sun' ? 'Sunday is off' : `No class in progress · ${day}`}</strong>}
-      </section>
-      <section className="routine-summary-card"><span className="eyebrow">NEXT CLASS</span>
-        {next ? <div className="routine-highlight"><b>{next.subjectCode}{isTeacher ? ` · Section ${next.section}` : ''}</b><span>{next.day} · {next.start}–{next.end} · {next.room}</span><small>{next.teacher}</small></div> : <strong>No upcoming classes</strong>}
-      </section>
+    <div className="routine-timetable-wrap" role="region" aria-label="Weekly routine timetable" tabIndex={0}>
+      <table className="routine-timetable">
+        <thead><tr><th scope="col">Day</th>{TIME_COLUMNS.map((column) => <th scope="col" key={column.start}>{column.start}<span>–{column.end}</span></th>)}</tr></thead>
+        <tbody>{ROUTINE_DAYS.map((day) => {
+          const daySlots = slots.filter((slot) => slot.day === day).sort((a, b) => minutes(a.start) - minutes(b.start));
+          let coveredThrough = 0;
+          return <tr key={day}><th scope="row">{WEEKDAY_NAMES[day]}</th>{TIME_COLUMNS.map((column, index) => {
+            if (index < coveredThrough) return null;
+            const classes = daySlots.filter((slot) => slot.start === column.start);
+            const span = classes.reduce((longest, slot) => Math.max(longest, durationInHours(slot)), 1);
+            coveredThrough = index + (classes.length ? span : 1);
+            return <RoutineCell key={`${day}-${column.start}`} slots={classes} span={span}/>;
+          })}</tr>;
+        })}</tbody>
+      </table>
     </div>
-    <div className="routine-week" aria-label="Weekly class schedule">
-      {ROUTINE_DAYS.map((weekday) => {
-        const daySlots = slots.filter((slot) => slot.day === weekday).sort((a, b) => timeToMinutes(a.start) - timeToMinutes(b.start));
-        return <section className={`routine-day${weekday === day ? ' is-today' : ''}`} key={weekday}>
-          <div className="routine-day-header"><CalendarDays size={15}/><h3>{weekday}</h3>{weekday === day && <span>Today</span>}</div>
-          <div className="routine-day-list">{daySlots.map((slot) => <RoutineSlotCard key={slot.id} slot={slot} highlighted={current.some((item) => item.id === slot.id)} />)}
-            {!daySlots.length && <p className="routine-empty">{weekday === 'Sun' ? 'Sunday is off' : 'No scheduled classes'}</p>}
-          </div>
-        </section>;
-      })}
-    </div>
+    <section className="routine-faculty"><h3>Faculty</h3><ul>{faculty.map(([code, name]) => <li key={code}><strong>{code}</strong><span>{name}</span></li>)}</ul></section>
   </div>;
 }
