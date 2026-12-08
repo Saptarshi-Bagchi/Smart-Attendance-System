@@ -6,7 +6,7 @@ memory.set('attendance-account', JSON.stringify({ id: 'student-old', role: 'Stud
 memory.set('attendance-dashboard-routine-v2-overrides', '["old mock records"]');
 memory.set('attendance-dashboard-routine-v3-overrides', '["stale records"]');
 Object.defineProperty(globalThis, 'localStorage', { value: { getItem: (key: string) => memory.get(key) ?? null, setItem: (key: string, value: string) => memory.set(key, value), removeItem: (key: string) => memory.delete(key) } });
-const { ATTENDANCE_THRESHOLD, ACCOUNTS, SUBJECTS, STUDENTS, MAIN_SECTION_CLASS_TOTALS, getStats, getAttendanceGuidance, generateAttendanceRecords } = await import('../src/services/dashboardService.ts');
+const { ATTENDANCE_THRESHOLD, ACCOUNTS, SUBJECTS, STUDENTS, MAIN_SECTION_CLASS_TOTALS, getRecords, getStats, getAttendanceGuidance, generateAttendanceRecords, setRecord } = await import('../src/services/dashboardService.ts');
 const { ROUTINE_SLOTS, ROUTINE_DAYS, getWeeklyHours, getRoutineClashes } = await import('../src/services/routineService.ts');
 
 test('seed data and role visibility remain correctly scoped', () => {
@@ -30,6 +30,7 @@ test('seed data and role visibility remain correctly scoped', () => {
   assert.equal(memory.has('attendance-dashboard-routine-v2-overrides'), false);
   assert.equal(memory.has('attendance-dashboard-routine-v3-overrides'), false);
   assert.equal(memory.get('attendance-dashboard-routine-v3-reset'), 'done');
+  assert.equal(memory.get('attendance-dashboard-daily-status-reset-v1'), 'done');
   assert.ok(getStats(SUBJECTS[0].code, [STUDENTS[0].id]).held > 30);
 });
 
@@ -106,6 +107,25 @@ test('class totals match the seeded schedule and exact UOSD attendance', () => {
     assert.equal(sharedServiceView.attended, direct.attended);
     assert.equal(sharedServiceView.percentage, Math.round(expectedAttended / 36 * 100));
   }
+});
+
+test('no student has two attendance statuses for the same subject and date', () => {
+  const generated = generateAttendanceRecords(new Date(2026, 11, 8, 23, 59, 0));
+  const daily = new Map<string, Set<string>>();
+  for (const record of generated) {
+    const key = `${record.studentId}|${record.subjectCode}|${record.date}`;
+    const statuses = daily.get(key) ?? new Set<string>();
+    statuses.add(record.status);
+    daily.set(key, statuses);
+  }
+  assert.ok([...daily].every(([, statuses]) => statuses.size === 1));
+});
+
+test('teacher marking applies one status to every hour in a scheduled block', () => {
+  setRecord('s1', 'AITW', '2026-12-07', 16, 'Absent');
+  const block = getRecords('AITW', ['s1']).filter((record) => record.date === '2026-12-07' && [16, 17].includes(record.period));
+  assert.equal(block.length, 2);
+  assert.deepEqual(new Set(block.map((record) => record.status)), new Set(['Absent']));
 });
 
 test('fixed-seed attendance represents varied, improving, and declining profiles', () => {

@@ -42,6 +42,7 @@ export const MAIN_SECTION_CLASS_TOTALS = { AITW: 40, CNC: 38, UOSD: 36, SPIU: 34
 const storageKey = 'attendance-dashboard-routine-v3-overrides';
 const resetKey = 'attendance-dashboard-routine-v3-reset';
 const legacyKey = 'attendance-dashboard-v4-records';
+const dailyStatusResetKey = 'attendance-dashboard-daily-status-reset-v1';
 
 function resetLegacyMockDataOnce() {
   try {
@@ -57,6 +58,16 @@ function resetLegacyMockDataOnce() {
   } catch { /* Storage may be unavailable in a restricted browser context. */ }
 }
 resetLegacyMockDataOnce();
+
+function resetOldAttendanceOverridesOnce() {
+  try {
+    if (localStorage.getItem(dailyStatusResetKey) !== 'done') {
+      localStorage.removeItem(storageKey);
+      localStorage.setItem(dailyStatusResetKey, 'done');
+    }
+  } catch { /* Storage may be unavailable in a restricted browser context. */ }
+}
+resetOldAttendanceOverridesOnce();
 
 const dateKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 const weekday: Record<number, RoutineDay> = { 1: 'Mon', 2: 'Tue', 3: 'Wed', 4: 'Thu', 5: 'Fri', 6: 'Sat' };
@@ -157,7 +168,57 @@ export function generateAttendanceRecords(now = new Date()): AttendanceRecord[] 
     if (uosdRecords.length !== 36) throw new Error(`Expected 36 UOSD classes for ${studentId}; found ${uosdRecords.length}.`);
     uosdRecords.forEach((record, index) => { record.status = index < attendedCount ? 'Present' : 'Absent'; });
   }
+  normalizeDailyStatuses(result);
   return result;
+}
+
+function normalizeDailyStatuses(attendance: AttendanceRecord[]) {
+  const studentSubjects = new Map<string, AttendanceRecord[]>();
+  for (const record of attendance) {
+    const key = `${record.studentId}|${record.subjectCode}`;
+    const group = studentSubjects.get(key) ?? [];
+    group.push(record);
+    studentSubjects.set(key, group);
+  }
+
+  for (const [key, records] of studentSubjects) {
+    const originalPresent = records.filter((record) => record.status === 'Present').length;
+    const dates = new Map<string, AttendanceRecord[]>();
+    for (const record of records) {
+      const day = dates.get(record.date) ?? [];
+      day.push(record);
+      dates.set(record.date, day);
+    }
+
+    // Keep each student's attended total while making every subject/date one status.
+    let choices = new Map<number, { changes: number; days: boolean[] }>([[0, { changes: 0, days: [] }]]);
+    const dayGroups = [...dates.entries()].sort(([a], [b]) => a.localeCompare(b));
+    for (const [date, dayRecords] of dayGroups) {
+      const originallyPresent = dayRecords.filter((record) => record.status === 'Present').length;
+      const next = new Map<number, { changes: number; days: boolean[] }>();
+      for (const [presentSoFar, choice] of choices) {
+        for (const isPresent of [false, true]) {
+          const count = presentSoFar + (isPresent ? dayRecords.length : 0);
+          const changes = choice.changes + (isPresent ? dayRecords.length - originallyPresent : originallyPresent);
+          const candidate = { changes, days: [...choice.days, isPresent] };
+          const existing = next.get(count);
+          if (!existing || candidate.changes < existing.changes
+            || (candidate.changes === existing.changes && seededUnit(`${key}|${date}|${count}`) < 0.5)) next.set(count, candidate);
+        }
+      }
+      choices = next;
+    }
+
+    const selected = choices.get(originalPresent);
+    if (!selected) throw new Error(`Cannot preserve ${originalPresent} attended classes with one daily status for ${key}.`);
+    dayGroups.forEach(([, dayRecords], index) => {
+      const status: AttendanceStatus = selected.days[index] ? 'Present' : 'Absent';
+      dayRecords.forEach((record) => { record.status = status; });
+    });
+    if (records.filter((record) => record.status === 'Present').length !== originalPresent) {
+      throw new Error(`Daily status normalization changed the attended total for ${key}.`);
+    }
+  }
 }
 
 function readOverrides(): AttendanceRecord[] {
@@ -187,17 +248,37 @@ export const getStats = (subjectCode: string, studentIds?: string[]) => {
   const percentage = scoped.length ? Math.round((attended / scoped.length) * 100) : 0;
   return { attended, held, percentage };
 };
+function periodsForScheduledBlock(section: Section, subjectCode: string, date: string, period: number) {
+  const dateAtNoon = new Date(`${date}T12:00:00`);
+  const day = weekday[dateAtNoon.getDay()];
+  if (!day) return [period];
+  const slot = ROUTINE_SLOTS.find((item) => item.section === section && item.subjectCode === subjectCode && item.day === day
+    && Math.floor(timeToMinutes(item.start) / 60) <= period && Math.floor((timeToMinutes(item.end) - 1) / 60) >= period);
+  if (!slot) return [period];
+  const periods: number[] = [];
+  for (let start = timeToMinutes(slot.start); start + 60 <= timeToMinutes(slot.end); start += 60) periods.push(Math.floor(start / 60));
+  return periods.length ? periods : [period];
+}
+
+function setStudentBlock(studentId: string, section: Section, subjectCode: string, date: string, period: number, status: AttendanceStatus, classType: AttendanceClassType) {
+  for (const blockPeriod of periodsForScheduledBlock(section, subjectCode, date, period)) {
+    const id = `${studentId}-${subjectCode}-${date}-${blockPeriod}`;
+    const previous = records.find((record) => record.id === id);
+    const next = { id, studentId, subjectCode, date, period: blockPeriod, startTime: previous?.startTime, status, classType: previous?.classType ?? classType };
+    const index = records.findIndex((record) => record.id === id);
+    if (index >= 0) records[index] = next;
+    else records.push(next);
+    overrides = [...overrides.filter((record) => record.id !== id), next];
+  }
+}
+
 export const saveAttendance = (subjectCode: string, section: Section, date: string, period: number, status: AttendanceStatus) => {
-  STUDENTS.filter((student) => student.section === section).forEach((student) => setRecord(student.id, subjectCode, date, period, status));
+  STUDENTS.filter((student) => student.section === section).forEach((student) => setStudentBlock(student.id, section, subjectCode, date, period, status, 'Lecture'));
+  persist();
 };
 export const setRecord = (studentId: string, subjectCode: string, date: string, period: number, status: AttendanceStatus, classType: AttendanceClassType = 'Lecture') => {
-  const id = `${studentId}-${subjectCode}-${date}-${period}`;
-  const previous = records.find((record) => record.id === id);
-  const next = { id, studentId, subjectCode, date, period, startTime: previous?.startTime, status, classType: previous?.classType ?? classType };
-  const index = records.findIndex((record) => record.id === id);
-  if (index >= 0) records[index] = next;
-  else records.push(next);
-  overrides = [...overrides.filter((record) => record.id !== id), next];
+  const section = getStudent(studentId).section;
+  setStudentBlock(studentId, section, subjectCode, date, period, status, classType);
   persist();
 };
 export const getAttendanceGuidance = (attended: number, held: number) => {

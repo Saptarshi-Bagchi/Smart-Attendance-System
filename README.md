@@ -5,16 +5,17 @@ AURA is a student attendance dashboard with separate Teacher and Student modes. 
 ## Features
 
 ### Teacher mode
-- View the four sections taught for one subject
+- Choose a section and view its student roster
 - Mark and edit attendance
 - Search and filter students, including those below 75%
 - Export attendance as CSV
-- View the teaching routine
+- Compare sections in Analytics and view the teaching routine
 
 ### Student mode (read-only)
+- See today's classes and subject attendance from the dashboard
 - Subject-wise attendance for enrolled subjects only
-- Guidance on how many classes can be missed, or must be attended, to meet 75%
-- Attendance calendar and history for each subject
+- Guidance on classes needed to recover when a subject is below 75%
+- Select a calendar date to review that day's subject classes
 - Weekly class routine
 
 ## Subjects
@@ -35,7 +36,7 @@ AURA is a student attendance dashboard with separate Teacher and Student modes. 
 - Vite
 - Tailwind CSS
 - React Router
-- Catppuccin Latte color palette
+- Espresso #4A2C2A, Cream #F3E6D4, Brick #A33A2B color palette
 
 ## Getting started
 
