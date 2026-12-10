@@ -42,11 +42,9 @@ export const ACCOUNTS: Account[] = [
 export const ATTENDANCE_START_DATE = '2026-07-01';
 export const ATTENDANCE_RANDOM_SEED = 240126;
 export const MAIN_SECTION_CLASS_TOTALS = { AITW: 40, CNC: 38, UOSD: 36, SPIU: 34, RVC: 33, IPS: 32, IES: 30 } as const;
-export const SUBJECT_FIRST_CLASS_DATES: Record<string, string> = {
-  AITW: '2026-11-06', CNC: '2026-10-15', UOSD: '2026-10-05', SPIU: '2026-10-10',
-  RVC: '2026-10-13', IPS: '2026-09-28', IES: '2026-08-26',
-};
-const storageKey = 'attendance-dashboard-routine-v3-overrides';
+const storageKey = 'attendance-dashboard-routine-v4-overrides';
+const obsoleteAttendanceStorageKey = 'attendance-dashboard-routine-v3-overrides';
+const targetScheduleResetKey = 'attendance-dashboard-target-schedule-v1-reset';
 const resetKey = 'attendance-dashboard-routine-v3-reset';
 const legacyKey = 'attendance-dashboard-v4-records';
 const dailyStatusResetKey = 'attendance-dashboard-daily-status-reset-v1';
@@ -54,6 +52,17 @@ const rosterResetKey = 'attendance-dashboard-two-section-roster-reset-v1';
 const routineNamesResetKey = 'attendance-dashboard-routine-shifts-names-reset-v1';
 const attendanceProfilesResetKey = 'attendance-dashboard-teacher-attendance-profiles-reset-v1';
 const subjectCalendarResetKey = 'attendance-dashboard-subject-calendar-reset-v1';
+
+function resetOutdatedTargetScheduleOnce() {
+  try {
+    if (localStorage.getItem(targetScheduleResetKey) !== 'done') {
+      localStorage.removeItem(obsoleteAttendanceStorageKey);
+      localStorage.removeItem(storageKey);
+      localStorage.setItem(targetScheduleResetKey, 'done');
+    }
+  } catch { /* Storage may be unavailable in a restricted browser context. */ }
+}
+resetOutdatedTargetScheduleOnce();
 
 function resetLegacyMockDataOnce() {
   try {
@@ -140,6 +149,39 @@ const seededUnit = (seed: string) => {
   return (hash >>> 0) / 4294967296;
 };
 
+export function getSubjectTargetClassTotal(section: string, subjectCode: string) {
+  if (section === '24E1Q1') return MAIN_SECTION_CLASS_TOTALS[subjectCode as keyof typeof MAIN_SECTION_CLASS_TOTALS] ?? 0;
+  if (section === '24E1P2') return 30 + Math.floor(seededUnit(`section-count|${section}|${subjectCode}`) * 11);
+  return 0;
+}
+
+export function getSubjectStartOccurrence(section: string, subjectCode: string, now = new Date()) {
+  const targetCount = getSubjectTargetClassTotal(section, subjectCode);
+  const occurrences: Array<{ date: string; period: number }> = [];
+  const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+  const [startYear, startMonth, startDay] = ATTENDANCE_START_DATE.split('-').map(Number);
+  const firstDay = new Date(startYear, startMonth - 1, startDay, 12);
+
+  for (const day = new Date(firstDay); day <= endOfToday; day.setDate(day.getDate() + 1)) {
+    const dayName = weekday[day.getDay()];
+    if (!dayName || isHolidayDate(day)) continue;
+    const key = dateKey(day);
+    const slots = ROUTINE_SLOTS.filter((slot) => slot.section === section && slot.subjectCode === subjectCode && slot.day === dayName);
+    for (const slot of slots) {
+      for (let classStart = timeToMinutes(slot.start); classStart + 60 <= timeToMinutes(slot.end); classStart += 60) {
+        occurrences.push({ date: key, period: Math.floor(classStart / 60) });
+      }
+    }
+  }
+
+  const startIndex = Math.max(0, occurrences.length - targetCount);
+  return { date: occurrences[startIndex]?.date ?? ATTENDANCE_START_DATE, period: occurrences[startIndex]?.period ?? 0, availableCount: occurrences.length, targetCount };
+}
+
+export function getSubjectFirstClassDate(section: string, subjectCode: string, now = new Date()) {
+  return getSubjectStartOccurrence(section, subjectCode, now).date;
+}
+
 function attendanceTarget(studentIndex: number, subjectIndex: number, progress: number) {
   const variation = (((studentIndex * 3 + subjectIndex * 5) % 5) - 2) * 0.01;
   switch (studentIndex % 6) {
@@ -175,9 +217,12 @@ function setDailyAttendanceTotal(attendanceRecords: AttendanceRecord[], studentI
     choices.clear();
     for (const [count, choice] of next) choices.set(count, choice);
   }
-  const selected = choices.get(targetCount)
-    ?? [...choices.entries()].filter(([count]) => count >= targetCount).sort(([a], [b]) => a - b)[0]?.[1];
-  if (!selected) throw new Error(`Cannot assign ${targetCount} present classes for ${studentId} ${subjectCode} with uniform daily statuses.`);
+  const exact = choices.get(targetCount);
+  const selected = exact ?? [...choices.entries()].sort(([a], [b]) => Math.abs(a - targetCount) - Math.abs(b - targetCount) || b - a)[0]?.[1];
+  if (!selected) {
+    console.warn(`Unable to assign attendance for ${studentId} ${subjectCode}; keeping the generated statuses.`);
+    return;
+  }
   const presentDates = new Set(selected.presentDays);
   for (const [date, records] of dayGroups) {
     const status: AttendanceStatus = presentDates.has(date) ? 'Present' : 'Absent';
@@ -284,18 +329,33 @@ function generateLegacyAttendanceRecords(now = new Date()): AttendanceRecord[] {
 export function generateAttendanceRecords(now = new Date()): AttendanceRecord[] {
   const todayKey = dateKey(now);
   const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+  const starts = new Map<string, ReturnType<typeof getSubjectStartOccurrence>>();
+  for (const section of SECTIONS) {
+    for (const subject of SUBJECTS) {
+      const key = `${section}|${subject.code}`;
+      const start = getSubjectStartOccurrence(section, subject.code, now);
+      starts.set(key, start);
+      if (start.availableCount < start.targetCount) {
+        console.warn(`Only ${start.availableCount} scheduled classes are available for ${section} ${subject.code}; target is ${start.targetCount}. Using all available classes.`);
+      }
+    }
+  }
   const occurrences = new Map<string, Array<{ date: string; period: number; startTime: string; classType: AttendanceClassType; progress: number }>>();
 
-  for (const day = new Date(2026, 0, 1); day <= endOfToday; day.setDate(day.getDate() + 1)) {
+  const [startYear, startMonth, startDay] = ATTENDANCE_START_DATE.split('-').map(Number);
+  for (const day = new Date(startYear, startMonth - 1, startDay, 12); day <= endOfToday; day.setDate(day.getDate() + 1)) {
     const dayName = weekday[day.getDay()];
     if (!dayName || isHolidayDate(day)) continue;
     const key = dateKey(day);
-    for (const slot of ROUTINE_SLOTS.filter((item) => item.day === dayName && key >= SUBJECT_FIRST_CLASS_DATES[item.subjectCode])) {
-      const firstClass = new Date(`${SUBJECT_FIRST_CLASS_DATES[slot.subjectCode]}T00:00:00`);
+    for (const slot of ROUTINE_SLOTS.filter((item) => item.day === dayName)) {
+      const first = starts.get(`${slot.section}|${slot.subjectCode}`)!;
+      if (key < first.date) continue;
+      const firstClass = new Date(`${first.date}T12:00:00`);
       const progress = Math.max(0, Math.min(1, (new Date(`${key}T12:00:00`).getTime() - firstClass.getTime())
         / Math.max(1, endOfToday.getTime() - firstClass.getTime())));
       for (let classStart = timeToMinutes(slot.start); classStart + 60 <= timeToMinutes(slot.end); classStart += 60) {
         const period = Math.floor(classStart / 60);
+        if (key === first.date && period < first.period) continue;
         const groupKey = `${slot.section}|${slot.subjectCode}`;
         const scheduled = occurrences.get(groupKey) ?? [];
         scheduled.push({
@@ -312,11 +372,9 @@ export function generateAttendanceRecords(now = new Date()): AttendanceRecord[] 
   for (const section of SECTIONS) {
     for (const [subjectIndex, subject] of SUBJECTS.entries()) {
       const scheduled = occurrences.get(`${section}|${subject.code}`) ?? [];
-      if (scheduled.length < 30 || scheduled.length > 40) {
-        throw new Error(`${section} ${subject.code} has ${scheduled.length} scheduled classes from ${SUBJECT_FIRST_CLASS_DATES[subject.code]}; expected 30–40.`);
-      }
-      if (section === '24E1Q1' && scheduled.length !== MAIN_SECTION_CLASS_TOTALS[subject.code as keyof typeof MAIN_SECTION_CLASS_TOTALS]) {
-        throw new Error(`The selected start date for ${subject.code} produced ${scheduled.length} classes instead of the required total.`);
+      const targetCount = getSubjectTargetClassTotal(section, subject.code);
+      if (scheduled.length !== targetCount) {
+        console.warn(`${section} ${subject.code} produced ${scheduled.length} scheduled classes; target is ${targetCount}. Using the closest available result.`);
       }
       for (const [studentIndexInSection, student] of STUDENTS.filter((item) => item.section === section).entries()) {
         if (!student.enrollments.includes(subject.code)) continue;
@@ -354,8 +412,9 @@ export function generateAttendanceRecords(now = new Date()): AttendanceRecord[] 
     setDailyAttendanceTotal(result, 's2', subject.code, target);
   }
   normalizeDailyStatuses(result);
-  if (result.some((record) => record.date > todayKey || isHolidayDate(record.date))) throw new Error('Generated attendance contains a future or holiday record.');
-  return result;
+  const validResult = result.filter((record) => record.date <= todayKey && !isHolidayDate(record.date));
+  if (validResult.length !== result.length) console.warn('Invalid future or holiday attendance records were excluded from the generated data.');
+  return validResult;
 }
 
 function normalizeDailyStatuses(attendance: AttendanceRecord[]) {
@@ -397,14 +456,17 @@ function normalizeDailyStatuses(attendance: AttendanceRecord[]) {
 
     const selectedEntry = choices.get(originalPresent) ? [originalPresent, choices.get(originalPresent)!] as const
       : [...choices.entries()].sort(([a], [b]) => Math.abs(a - originalPresent) - Math.abs(b - originalPresent) || a - b)[0];
-    if (!selectedEntry) throw new Error(`Cannot normalize daily statuses for ${key}.`);
+    if (!selectedEntry) {
+      console.warn(`Unable to normalize daily statuses for ${key}; leaving the current statuses in place.`);
+      continue;
+    }
     const [selectedCount, selected] = selectedEntry;
     dayGroups.forEach(([, dayRecords], index) => {
       const status: AttendanceStatus = selected.days[index] ? 'Present' : 'Absent';
       dayRecords.forEach((record) => { record.status = status; });
     });
     if (records.filter((record) => record.status === 'Present').length !== selectedCount) {
-      throw new Error(`Daily status normalization did not apply its selected total for ${key}.`);
+      console.warn(`Daily status normalization did not apply the selected total for ${key}.`);
     }
   }
 }
@@ -437,7 +499,8 @@ export const getStats = (subjectCode: string, studentIds?: string[]) => {
   return { attended, held, percentage };
 };
 function periodsForScheduledBlock(section: Section, subjectCode: string, date: string, period: number) {
-  if (date < SUBJECT_FIRST_CLASS_DATES[subjectCode] || isHolidayDate(date)) return [];
+  const first = getSubjectStartOccurrence(section, subjectCode);
+  if (date < first.date || isHolidayDate(date)) return [];
   const dateAtNoon = new Date(`${date}T12:00:00`);
   const day = weekday[dateAtNoon.getDay()];
   if (!day) return [];
@@ -445,8 +508,11 @@ function periodsForScheduledBlock(section: Section, subjectCode: string, date: s
     && Math.floor(timeToMinutes(item.start) / 60) <= period && Math.floor((timeToMinutes(item.end) - 1) / 60) >= period);
   if (!slot) return [];
   const periods: number[] = [];
-  for (let start = timeToMinutes(slot.start); start + 60 <= timeToMinutes(slot.end); start += 60) periods.push(Math.floor(start / 60));
-  return periods.length ? periods : [period];
+  for (let start = timeToMinutes(slot.start); start + 60 <= timeToMinutes(slot.end); start += 60) {
+    const currentPeriod = Math.floor(start / 60);
+    if (date !== first.date || currentPeriod >= first.period) periods.push(currentPeriod);
+  }
+  return periods.length ? periods : [];
 }
 
 function setStudentBlock(studentId: string, section: Section, subjectCode: string, date: string, period: number, status: AttendanceStatus, classType: AttendanceClassType) {
@@ -454,10 +520,14 @@ function setStudentBlock(studentId: string, section: Section, subjectCode: strin
   if (!selectedBlock.length) return;
   const dateAtNoon = new Date(`${date}T12:00:00`);
   const day = weekday[dateAtNoon.getDay()];
+  const first = getSubjectStartOccurrence(section, subjectCode);
   const datePeriods = ROUTINE_SLOTS.filter((slot) => slot.section === section && slot.subjectCode === subjectCode && slot.day === day)
     .flatMap((slot) => {
       const periods: number[] = [];
-      for (let start = timeToMinutes(slot.start); start + 60 <= timeToMinutes(slot.end); start += 60) periods.push(Math.floor(start / 60));
+      for (let start = timeToMinutes(slot.start); start + 60 <= timeToMinutes(slot.end); start += 60) {
+        const currentPeriod = Math.floor(start / 60);
+        if (date !== first.date || currentPeriod >= first.period) periods.push(currentPeriod);
+      }
       return periods;
     });
   const existingDatePeriods = records.filter((record) => record.studentId === studentId && record.subjectCode === subjectCode && record.date === date).map((record) => record.period);

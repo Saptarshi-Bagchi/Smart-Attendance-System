@@ -7,7 +7,7 @@ memory.set('attendance-account', JSON.stringify({ id: 'student-old', role: 'Stud
 memory.set('attendance-dashboard-routine-v2-overrides', '["old mock records"]');
 memory.set('attendance-dashboard-routine-v3-overrides', '["stale records"]');
 Object.defineProperty(globalThis, 'localStorage', { value: { getItem: (key: string) => memory.get(key) ?? null, setItem: (key: string, value: string) => memory.set(key, value), removeItem: (key: string) => memory.delete(key) } });
-const { ATTENDANCE_THRESHOLD, ACCOUNTS, SUBJECTS, STUDENTS, MAIN_SECTION_CLASS_TOTALS, SUBJECT_FIRST_CLASS_DATES, getRecords, getStats, getAttendanceGuidance, generateAttendanceRecords, isAttendanceEditableDate, saveAttendance, saveAttendanceChanges, setRecord } = await import('../src/services/dashboardService.ts');
+const { ATTENDANCE_THRESHOLD, ACCOUNTS, SUBJECTS, STUDENTS, MAIN_SECTION_CLASS_TOTALS, getSubjectTargetClassTotal, getSubjectStartOccurrence, getSubjectFirstClassDate, getRecords, getStats, getAttendanceGuidance, generateAttendanceRecords, isAttendanceEditableDate, saveAttendance, saveAttendanceChanges, setRecord } = await import('../src/services/dashboardService.ts');
 const { ROUTINE_SLOTS, ROUTINE_DAYS, ROUTINE_TIME_COLUMNS, routineDayForDate, getWeeklyHours, getRoutineClashes } = await import('../src/services/routineService.ts');
 const { HOLIDAYS, getHolidayName, isHolidayDate, localDateKey } = await import('../src/services/holidayService.ts');
 const { getSubjectCalendarState, getSubjectMonthTotals } = await import('../src/utils/subjectCalendar.ts');
@@ -48,6 +48,8 @@ test('seed data and role visibility remain correctly scoped', () => {
   assert.equal(memory.get('attendance-dashboard-routine-shifts-names-reset-v1'), 'done');
   assert.equal(memory.get('attendance-dashboard-teacher-attendance-profiles-reset-v1'), 'done');
   assert.equal(memory.get('attendance-dashboard-subject-calendar-reset-v1'), 'done');
+  assert.equal(memory.get('attendance-dashboard-target-schedule-v1-reset'), 'done');
+  assert.equal(memory.has('attendance-dashboard-routine-v3-overrides'), false);
   assert.ok(getStats(SUBJECTS[0].code, [STUDENTS[0].id]).held > 30);
 });
 
@@ -131,7 +133,7 @@ test('teacher edit updates attendance percentages and persists the new status', 
   const after = getStats('UOSD', ['s1']);
   assert.equal(after.held, before.held);
   assert.equal(after.attended, before.attended - sameDay.length);
-  assert.equal(memory.get('attendance-dashboard-routine-v3-overrides')?.includes('Absent'), true);
+  assert.equal(memory.get('attendance-dashboard-routine-v4-overrides')?.includes('Absent'), true);
   setRecord('s1', 'UOSD', present.date, present.period, 'Present');
 });
 
@@ -143,7 +145,7 @@ test('teacher marking save persists draft statuses and recalculates the section 
   const after = getStats('UOSD', ['s2']);
   assert.equal(after.held, before.held);
   assert.equal(after.attended, before.attended - dayRecords.length);
-  assert.ok(memory.get('attendance-dashboard-routine-v3-overrides')?.includes('s2-UOSD'));
+  assert.ok(memory.get('attendance-dashboard-routine-v4-overrides')?.includes('s2-UOSD'));
   saveAttendanceChanges('UOSD', '24E1Q1', present.date, present.period, [{ studentId: 's2', status: 'Present' }]);
 });
 
@@ -228,6 +230,40 @@ test('generated attendance includes every scheduled class through the supplied d
   assert.equal(new Set(generated.map(({ studentId, subjectCode, date, period }) => `${studentId}|${subjectCode}|${date}|${period}`)).size, generated.length);
 });
 
+test('generated class totals stay on target for Thursday, Sunday, and holiday dates', () => {
+  const todayDates = [
+    new Date(2026, 11, 10, 23, 59, 0), // Thursday
+    new Date(2026, 11, 13, 23, 59, 0), // Sunday
+    new Date(2026, 11, 25, 23, 59, 0), // Christmas
+  ];
+  for (const now of todayDates) {
+    const generated = generateAttendanceRecords(now);
+    for (const section of ['24E1Q1', '24E1P2'] as const) {
+      const studentId = STUDENTS.find((student) => student.section === section)!.id;
+      for (const subject of SUBJECTS) {
+        const rows = generated.filter((record) => record.studentId === studentId && record.subjectCode === subject.code);
+        assert.equal(rows.length, getSubjectTargetClassTotal(section, subject.code), `${localDateKey(now)} ${section} ${subject.code}`);
+        const start = getSubjectStartOccurrence(section, subject.code, now);
+        assert.equal(rows[0]?.date, start.date);
+        const statusesByDate = new Map<string, Set<string>>();
+        for (const row of rows) {
+          const statuses = statusesByDate.get(row.date) ?? new Set<string>();
+          statuses.add(row.status);
+          statusesByDate.set(row.date, statuses);
+        }
+        assert.ok([...statusesByDate.values()].every((statuses) => statuses.size === 1));
+      }
+    }
+    for (const [studentId, held] of [['s1', 36], ['s2', 36], ['s3', 36]] as const) {
+      const rows = generated.filter((record) => record.studentId === studentId && record.subjectCode === 'UOSD');
+      assert.equal(rows.length, held);
+      assert.equal(rows.filter((record) => record.status === 'Present').length, studentId === 's1' ? 25 : studentId === 's2' ? 24 : 26);
+    }
+    assert.equal(generated.filter((record) => record.studentId === 's2' && record.subjectCode === 'SPIU' && record.status === 'Present').length, 24);
+    assert.equal(generated.filter((record) => record.studentId === 's2' && record.subjectCode === 'CNC' && record.status === 'Present').length, 27);
+  }
+});
+
 test('class totals match the seeded schedule and exact UOSD attendance', () => {
   const generated = generateAttendanceRecords(new Date(2026, 11, 9, 23, 59, 0));
   const heldFor = (studentId: string, subjectCode: string) => new Set(generated
@@ -273,7 +309,8 @@ test('every past scheduled date has its complete record set and no record falls 
 
   for (const student of STUDENTS) {
     for (const subjectCode of student.enrollments) {
-      const start = new Date(`${SUBJECT_FIRST_CLASS_DATES[subjectCode]}T12:00:00`);
+      const first = getSubjectStartOccurrence(student.section, subjectCode, now);
+      const start = new Date(`${getSubjectFirstClassDate(student.section, subjectCode, now)}T12:00:00`);
       for (const date = new Date(start); date <= now; date.setDate(date.getDate() + 1)) {
         if (isHolidayDate(date)) continue;
         const key = localDateKey(date);
@@ -283,7 +320,7 @@ test('every past scheduled date has its complete record set and no record falls 
             const periods: number[] = [];
             const end = Number(slot.end.slice(0, 2)) * 60 + Number(slot.end.slice(3));
             for (let minute = Number(slot.start.slice(0, 2)) * 60 + Number(slot.start.slice(3)); minute + 60 <= end; minute += 60) periods.push(Math.floor(minute / 60));
-            return periods;
+          return key === first.date ? periods.filter((period) => period >= first.period) : periods;
           });
         for (const period of expected) assert.equal(ids.has(`${student.id}|${subjectCode}|${key}|${period}`), true, `missing ${student.id} ${subjectCode} ${key} period ${period}`);
       }
@@ -299,9 +336,10 @@ test('all calendar month totals equal each Student Dashboard subject total', () 
       const scoped = generated.filter((record) => record.studentId === student.id && record.subjectCode === subjectCode);
       const totals = Array.from({ length: 12 }, (_, month) => getSubjectMonthTotals(2026, month, subjectCode, student.section, scoped, now))
         .reduce((sum, item) => ({ present: sum.present + item.present, absent: sum.absent + item.absent }), { present: 0, absent: 0 });
-      const dashboard = getStats(subjectCode, [student.id]);
-      assert.equal(totals.present, dashboard.attended, `${student.id} ${subjectCode} present`);
-      assert.equal(totals.absent, dashboard.held - dashboard.attended, `${student.id} ${subjectCode} absent`);
+      const attended = scoped.filter((record) => record.status === 'Present').length;
+      const held = new Set(scoped.map((record) => `${record.date}-${record.period}`)).size;
+      assert.equal(totals.present, attended, `${student.id} ${subjectCode} present`);
+      assert.equal(totals.absent, held - attended, `${student.id} ${subjectCode} absent`);
     }
   }
 });

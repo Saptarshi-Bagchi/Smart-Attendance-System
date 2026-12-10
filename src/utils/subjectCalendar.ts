@@ -1,5 +1,5 @@
 import { getHolidayName, localDateKey } from '../services/holidayService.ts';
-import { SUBJECT_FIRST_CLASS_DATES, type AttendanceRecord, type AttendanceStatus } from '../services/dashboardService.ts';
+import { getSubjectFirstClassDate, type AttendanceRecord, type AttendanceStatus } from '../services/dashboardService.ts';
 import { getRoutineForSection, routineDayForDate } from '../services/routineService.ts';
 
 export type SubjectCalendarState = 'present' | 'absent' | 'holiday' | 'no-class' | 'upcoming' | 'not-started' | 'missing-record';
@@ -9,7 +9,7 @@ export function getSubjectCalendarState(date: Date, subjectCode: string, section
   const holiday = getHolidayName(date);
   if (holiday) return { state: 'holiday' as const, label: 'Holiday', detail: holiday, status: undefined, records: [] as AttendanceRecord[] };
   if (key > localDateKey(now)) return { state: 'upcoming' as const, label: 'Upcoming', detail: '', status: undefined, records: [] as AttendanceRecord[] };
-  if (key < SUBJECT_FIRST_CLASS_DATES[subjectCode]) return { state: 'not-started' as const, label: 'Not started', detail: '', status: undefined, records: [] as AttendanceRecord[] };
+  if (key < getSubjectFirstClassDate(section, subjectCode, now)) return { state: 'not-started' as const, label: 'Not started', detail: '', status: undefined, records: [] as AttendanceRecord[] };
 
   const day = routineDayForDate(date);
   const scheduled = getRoutineForSection(section).some((slot) => slot.subjectCode === subjectCode && slot.day === day);
