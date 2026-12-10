@@ -1,62 +1,66 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
+import { ACTIVE_MOCK_CONFIG, MOCK_CONFIG_HASH, hashMockConfig, validateMockConfig, type MockConfig } from '../src/config/mockConfig.ts';
 
 const memory = new Map<string, string>();
 memory.set('attendance-account', JSON.stringify({ id: 'student-old', role: 'Student' }));
 memory.set('attendance-dashboard-routine-v2-overrides', '["old mock records"]');
 memory.set('attendance-dashboard-routine-v3-overrides', '["stale records"]');
 Object.defineProperty(globalThis, 'localStorage', { value: { getItem: (key: string) => memory.get(key) ?? null, setItem: (key: string, value: string) => memory.set(key, value), removeItem: (key: string) => memory.delete(key) } });
-const { ATTENDANCE_THRESHOLD, ACCOUNTS, SUBJECTS, STUDENTS, MAIN_SECTION_CLASS_TOTALS, getSubjectTargetClassTotal, getSubjectStartOccurrence, getSubjectFirstClassDate, getRecords, getStats, getAttendanceGuidance, generateAttendanceRecords, isAttendanceEditableDate, saveAttendance, saveAttendanceChanges, setRecord } = await import('../src/services/dashboardService.ts');
-const { ROUTINE_SLOTS, ROUTINE_DAYS, ROUTINE_TIME_COLUMNS, routineDayForDate, getWeeklyHours, getRoutineClashes } = await import('../src/services/routineService.ts');
+const { ATTENDANCE_THRESHOLD, ACCOUNTS, SUBJECTS, STUDENTS, MAIN_SECTION_CLASS_TOTALS, TEACHER_ASSIGNMENTS, getSubject, getSubjectTargetClassTotal, getSubjectStartOccurrence, getSubjectFirstClassDate, getRecords, getStats, getAttendanceGuidance, generateAttendanceRecords, isAttendanceEditableDate, saveAttendance, saveAttendanceChanges, setRecord } = await import('../src/services/dashboardService.ts');
+const { ROUTINE_SLOTS, ROUTINE_DAYS, ROUTINE_DISPLAY_DAYS, ROUTINE_TIME_COLUMNS, routineDayForDate, getWeeklyHours, getRoutineForSection, getRoutineForTeacher, getRoutineClashes, getRoutineTeacher } = await import('../src/services/routineService.ts');
 const { HOLIDAYS, getHolidayName, isHolidayDate, localDateKey } = await import('../src/services/holidayService.ts');
 const { getSubjectCalendarState, getSubjectMonthTotals } = await import('../src/utils/subjectCalendar.ts');
 const { canEditAttendance, canViewStudentSubject, clearSignedInSession, redirectForRoute, shouldConfirmUnsavedAttendance, TEACHER_NAVIGATION } = await import('../src/utils/access.ts');
 
 test('seed data and role visibility remain correctly scoped', () => {
-  assert.equal(ATTENDANCE_THRESHOLD, 75);
-  assert.equal(SUBJECTS.length, 7);
-  assert.equal(STUDENTS.length, 12);
+  assert.equal(ATTENDANCE_THRESHOLD, ACTIVE_MOCK_CONFIG.app.attendanceThreshold);
+  assert.equal(SUBJECTS.length, ACTIVE_MOCK_CONFIG.subjects.length);
+  assert.equal(STUDENTS.length, ACTIVE_MOCK_CONFIG.students.length);
   assert.deepEqual(TEACHER_NAVIGATION.map(({ label }) => label), ['Dashboard', 'Mark attendance', 'Routine']);
   assert.deepEqual(TEACHER_NAVIGATION.map(({ path }) => path), ['/teacher', '/teacher/mark', '/teacher/routine']);
-  assert.equal(STUDENTS.filter((student) => student.section === '24E1Q1').length, 6);
-  assert.equal(STUDENTS.filter((student) => student.section === '24E1P2').length, 6);
-  assert.deepEqual(new Set(STUDENTS.map((student) => student.section)), new Set(['24E1Q1', '24E1P2']));
-  assert.deepEqual(STUDENTS.map((student) => student.id), Array.from({ length: 12 }, (_, index) => `s${index + 1}`));
-  assert.equal(STUDENTS.every((student) => student.enrollments.length === 7), true);
-  assert.deepEqual(STUDENTS.slice(0, 3).map(({ roll, name }) => ({ roll, name })), [
-    { roll: '24E1Q1-01', name: 'Saptarshi Bagchi' },
-    { roll: '24E1Q1-02', name: 'Mohammed Junaid Abedin' },
-    { roll: '24E1Q1-03', name: 'Sainandan Bose' },
-  ]);
-  assert.deepEqual(STUDENTS.slice(3, 6).map(({ id, roll, name }) => ({ id, roll, name })), [
-    { id: 's4', roll: '24E1Q1-04', name: 'Shobhini Upadhay' },
-    { id: 's5', roll: '24E1Q1-05', name: 'Nippani Meghana' },
-    { id: 's6', roll: '24E1Q1-06', name: 'Tejaswini Baral' },
-  ]);
-  assert.equal(ACCOUNTS.filter((account) => account.role === 'Teacher').length, 7);
+  assert.deepEqual(STUDENTS.map(({ id, roll, name, section, enrollments }) => ({ id, roll, name, section, enrollments })), ACTIVE_MOCK_CONFIG.students.map(({ id, rollNumber, name, section, enrollments }) => ({ id, roll: rollNumber, name, section, enrollments })));
+  assert.equal(STUDENTS.every((student) => student.enrollments.length === SUBJECTS.length), true);
+  assert.equal(ACCOUNTS.filter((account) => account.role === 'Teacher').length, ACTIVE_MOCK_CONFIG.teachers.length);
   const studentAccounts = ACCOUNTS.filter((account) => account.role === 'Student');
-  assert.deepEqual(studentAccounts.map((account) => account.name), ['Saptarshi Bagchi', 'Mohammed Junaid Abedin', 'Sainandan Bose']);
+  assert.deepEqual(studentAccounts.map((account) => account.studentId), ACTIVE_MOCK_CONFIG.studentLoginIds);
   assert.equal(new Set(STUDENTS.map((student) => student.name)).size, STUDENTS.length);
   assert.equal(new Set(STUDENTS.map((student) => student.roll)).size, STUDENTS.length);
-  assert.equal(memory.has('attendance-account'), false);
+  assert.equal(memory.has('attendance-account'), true);
   assert.equal(memory.has('attendance-dashboard-routine-v2-overrides'), false);
   assert.equal(memory.has('attendance-dashboard-routine-v3-overrides'), false);
-  assert.equal(memory.get('attendance-dashboard-routine-v3-reset'), 'done');
-  assert.equal(memory.get('attendance-dashboard-daily-status-reset-v1'), 'done');
-  assert.equal(memory.get('attendance-dashboard-two-section-roster-reset-v1'), 'done');
-  assert.equal(memory.get('attendance-dashboard-routine-shifts-names-reset-v1'), 'done');
-  assert.equal(memory.get('attendance-dashboard-teacher-attendance-profiles-reset-v1'), 'done');
-  assert.equal(memory.get('attendance-dashboard-subject-calendar-reset-v1'), 'done');
-  assert.equal(memory.get('attendance-dashboard-target-schedule-v1-reset'), 'done');
+  assert.equal(memory.get('aura.mock-config-hash'), MOCK_CONFIG_HASH);
   assert.equal(memory.has('attendance-dashboard-routine-v3-overrides'), false);
   assert.ok(getStats(SUBJECTS[0].code, [STUDENTS[0].id]).held > 30);
 });
 
+test('mock configuration validates and has a stable content hash', () => {
+  assert.deepEqual(validateMockConfig(ACTIVE_MOCK_CONFIG), { valid: true, issues: [] });
+  assert.match(MOCK_CONFIG_HASH, /^[a-f0-9]{8}$/);
+  const changed = { ...ACTIVE_MOCK_CONFIG, app: { ...ACTIVE_MOCK_CONFIG.app, tagline: `${ACTIVE_MOCK_CONFIG.app.tagline} changed` } };
+  assert.notEqual(hashMockConfig(changed), MOCK_CONFIG_HASH);
+  const invalid = { ...ACTIVE_MOCK_CONFIG, students: ACTIVE_MOCK_CONFIG.students.slice(1) } as MockConfig;
+  assert.doesNotThrow(() => validateMockConfig(invalid));
+  assert.equal(validateMockConfig(invalid).valid, false);
+});
+
+test('teacher permissions match only configured section and subject pairs', () => {
+  assert.equal(ACCOUNTS.filter((account) => account.role === 'Teacher').length, ACTIVE_MOCK_CONFIG.teachers.length);
+  for (const teacher of ACTIVE_MOCK_CONFIG.teachers) {
+    const account = ACCOUNTS.find((candidate) => candidate.id === teacher.loginId)!;
+    const assignments = ACTIVE_MOCK_CONFIG.teacherAssignments.filter((assignment) => assignment.teacherId === teacher.id);
+    for (const section of ACTIVE_MOCK_CONFIG.sections) for (const subject of ACTIVE_MOCK_CONFIG.subjects) {
+      const allowed = assignments.some((assignment) => assignment.section === section.code && assignment.subject === subject.code);
+      assert.equal(canEditAttendance(account, subject.code, section.code), allowed, `${teacher.name}: ${section.code} ${subject.code}`);
+    }
+  }
+});
+
 test('renamed 24E1Q1 students retain their IDs, rolls, and subject records', () => {
-  const generated = generateAttendanceRecords(new Date(2026, 11, 9, 23, 59, 0));
-  for (const student of STUDENTS.slice(3, 6)) {
-    for (const [subjectCode, expectedHeld] of Object.entries(MAIN_SECTION_CLASS_TOTALS)) {
+  const generated = generateAttendanceRecords(new Date());
+  for (const student of STUDENTS.filter((entry) => entry.section === ACTIVE_MOCK_CONFIG.sections[0].code)) {
+    for (const [subjectCode, expectedHeld] of Object.entries(ACTIVE_MOCK_CONFIG.subjects.reduce<Record<string, number>>((result, subject) => { result[subject.code] = subject.targetClassesHeld[student.section]; return result; }, {}))) {
       const rows = generated.filter((record) => record.studentId === student.id && record.subjectCode === subjectCode);
       assert.equal(rows.length, expectedHeld, `${student.name} ${subjectCode}`);
       assert.ok(rows.every((record) => record.studentId === student.id));
@@ -65,20 +69,25 @@ test('renamed 24E1Q1 students retain their IDs, rolls, and subject records', () 
 });
 
 test('specified 24E1Q1 mock attendance profiles retain the fixed class totals', () => {
-  const exactTargets = { UOSD: [24, 36], SPIU: [24, 34], CNC: [27, 38] } as const;
-  for (const [subjectCode, [attended, held]] of Object.entries(exactTargets)) {
-    assert.deepEqual(getStats(subjectCode, ['s2']), { attended, held, percentage: Math.round(attended / held * 100) });
+  const junaid = ACTIVE_MOCK_CONFIG.students.find(({ name }) => name === 'Mohammed Junaid Abedin')!;
+  for (const [subjectCode, override] of Object.entries(junaid.attendanceOverrides)) {
+    if (override.attended === undefined || override.held === undefined) continue;
+    assert.deepEqual(getStats(subjectCode, [junaid.id]), { attended: override.attended, held: override.held, percentage: Math.round(override.attended / override.held * 100) });
   }
-  for (const subject of SUBJECTS.filter(({ code }) => !Object.hasOwn(exactTargets, code))) {
-    assert.ok(getStats(subject.code, ['s2']).percentage >= 75, `Junaid ${subject.code}`);
+  for (const [subjectCode, override] of Object.entries(junaid.attendanceOverrides).filter(([, setting]) => setting.minimumPercent !== undefined)) {
+    assert.ok(getStats(subjectCode, [junaid.id]).percentage >= override.minimumPercent!, `Junaid ${subjectCode}`);
   }
-  for (const studentId of ['s4', 's5']) {
-    for (const subject of SUBJECTS) {
-      assert.ok(getStats(subject.code, [studentId]).percentage >= 77, `${studentId} ${subject.code}`);
+  for (const student of ACTIVE_MOCK_CONFIG.students.filter(({ name }) => ['Shobhini Upadhay', 'Nippani Meghana'].includes(name))) {
+    for (const [subjectCode, override] of Object.entries(student.attendanceOverrides)) {
+      assert.ok(getStats(subjectCode, [student.id]).percentage >= override.minimumPercent!, `${student.id} ${subjectCode}`);
     }
   }
-  assert.deepEqual(getStats('UOSD', ['s1']), { attended: 25, held: 36, percentage: 69 });
-  assert.deepEqual(getStats('UOSD', ['s3']), { attended: 26, held: 36, percentage: 72 });
+  for (const student of ACTIVE_MOCK_CONFIG.students) {
+    const override = student.attendanceOverrides.UOSD;
+    if (override?.attended !== undefined && override.held !== undefined) {
+      assert.deepEqual(getStats('UOSD', [student.id]), { attended: override.attended, held: override.held, percentage: Math.round(override.attended / override.held * 100) });
+    }
+  }
 });
 
 test('attendance marking uses the Current status label and accessible name', async () => {
@@ -88,16 +97,13 @@ test('attendance marking uses the Current status label and accessible name', asy
 });
 
 test('each demo student account resolves to its own UOSD attendance', () => {
-  const expected = [
-    ['Saptarshi Bagchi', 's1', 25],
-    ['Mohammed Junaid Abedin', 's2', 24],
-    ['Sainandan Bose', 's3', 26],
-  ] as const;
-  for (const [name, studentId, attended] of expected) {
-    const account = ACCOUNTS.find((entry) => entry.role === 'Student' && entry.name === name);
-    assert.equal(account?.studentId, studentId);
-    assert.equal(STUDENTS.find((student) => student.id === account?.studentId)?.name, name);
-    assert.deepEqual(getStats('UOSD', [account!.studentId!]), { attended, held: 36, percentage: Math.round(attended / 36 * 100) });
+  for (const studentId of ACTIVE_MOCK_CONFIG.studentLoginIds) {
+    const studentConfig = ACTIVE_MOCK_CONFIG.students.find((student) => student.id === studentId)!;
+    const account = ACCOUNTS.find((entry) => entry.role === 'Student' && entry.studentId === studentId);
+    const override = studentConfig.attendanceOverrides.UOSD!;
+    assert.equal(account?.name, studentConfig.name);
+    assert.equal(STUDENTS.find((student) => student.id === account?.studentId)?.name, studentConfig.name);
+    assert.deepEqual(getStats('UOSD', [studentId]), { attended: override.attended, held: override.held, percentage: Math.round(override.attended! / override.held! * 100) });
   }
 });
 
@@ -157,27 +163,67 @@ test('attendance edits reject Sundays and future dates', () => {
 test('student access stays limited to own enrolled records and is read-only', () => {
   const student = ACCOUNTS.find((account) => account.role === 'Student')!;
   const scopedStudent = { ...student, enrollments: STUDENTS.find((entry) => entry.id === student.studentId)!.enrollments };
-  const teacher = ACCOUNTS.find((account) => account.role === 'Teacher' && account.subjectCode === 'UOSD')!;
-  assert.equal(canViewStudentSubject(scopedStudent, student.studentId!, 'UOSD'), true);
-  assert.equal(canViewStudentSubject(scopedStudent, 's4', 'UOSD'), false);
-  assert.equal(canViewStudentSubject(scopedStudent, student.studentId!, 'NOPE'), false);
-  assert.equal(canEditAttendance(student, 'UOSD'), false);
-  assert.equal(canEditAttendance(teacher, 'UOSD'), true);
-  assert.equal(canEditAttendance(teacher, 'AITW'), false);
+  const studentSection = STUDENTS.find((entry) => entry.id === student.studentId)!.section;
+  const teacher = ACCOUNTS.find((account) => account.role === 'Teacher' && account.assignments?.some((assignment) => assignment.subjectCode === 'UOSD'))!;
+  const allowedSection = teacher.assignments!.find((assignment) => assignment.subjectCode === 'UOSD')!.section;
+  assert.equal(canViewStudentSubject(scopedStudent, student.studentId!, 'UOSD', studentSection), true);
+  assert.equal(canViewStudentSubject(scopedStudent, 's4', 'UOSD', studentSection), false);
+  assert.equal(canViewStudentSubject(scopedStudent, student.studentId!, 'NOPE', studentSection), false);
+  assert.equal(canEditAttendance(student, 'UOSD', studentSection), false);
+  assert.equal(canEditAttendance(teacher, 'UOSD', allowedSection), true);
+  assert.equal(canEditAttendance(teacher, 'AITW', allowedSection), false);
+  assert.equal(canEditAttendance(teacher, 'UOSD', 'not-assigned'), false);
 });
 
-test('official routine has the requested subject hours and all routines are clash-free', () => {
-  const expected = { UOSD: 4, SPIU: 4, AITW: 8, CNC: 5, RVC: 4, IPS: 3, IES: 2 };
-  assert.deepEqual(getWeeklyHours(), expected);
+test('both exact section routines have the requested weekly subject hours and no clashes', () => {
+  const expected = Object.fromEntries(ACTIVE_MOCK_CONFIG.subjects.map(({ code, weeklyHours }) => [code, weeklyHours]));
+  assert.deepEqual(getWeeklyHours(ACTIVE_MOCK_CONFIG.sections[0].code), expected);
   assert.equal(getRoutineClashes().length, 0);
   assert.equal(ROUTINE_SLOTS.some((slot) => slot.day === 'Sun'), false);
-  assert.deepEqual(getWeeklyHours('24E1Q1'), expected);
-  assert.deepEqual(getWeeklyHours('24E1P2'), expected);
-  assert.ok(ROUTINE_SLOTS.filter((slot) => slot.section === '24E1P2').every((slot) => slot.isSample));
-  assert.equal(new Set(ROUTINE_SLOTS.map((slot) => slot.section)).size, 2);
+  for (const section of ACTIVE_MOCK_CONFIG.sections) assert.deepEqual(getWeeklyHours(section.code), expected);
+  assert.ok(ROUTINE_SLOTS.every((slot) => !slot.isSample));
+  assert.equal(new Set(ROUTINE_SLOTS.map((slot) => slot.section)).size, ACTIVE_MOCK_CONFIG.sections.length);
   for (const subject of SUBJECTS) {
-    assert.deepEqual(new Set(ROUTINE_SLOTS.filter((slot) => slot.subjectCode === subject.code).map((slot) => slot.section)), new Set(['24E1Q1', '24E1P2']));
+    assert.deepEqual(new Set(ROUTINE_SLOTS.filter((slot) => slot.subjectCode === subject.code).map((slot) => slot.section)), new Set(ACTIVE_MOCK_CONFIG.sections.map(({ code }) => code)));
   }
+});
+
+test('Teacher Routine slots exactly match every teacher assignment', () => {
+  for (const teacher of ACTIVE_MOCK_CONFIG.teachers) {
+    const assignments = TEACHER_ASSIGNMENTS.filter((assignment) => assignment.teacherId === teacher.id);
+    const teacherSlots = getRoutineForTeacher(assignments);
+    const expectedSlots = ROUTINE_SLOTS.filter((slot) => assignments.some((assignment) => assignment.section === slot.section && assignment.subjectCode === slot.subjectCode));
+    assert.deepEqual(teacherSlots.map(({ id }) => id).sort(), expectedSlots.map(({ id }) => id).sort(), teacher.name);
+  }
+  for (const slot of ROUTINE_SLOTS) {
+    assert.equal(slot.teacher, getRoutineTeacher(slot.section, slot.subjectCode));
+    assert.equal(ACTIVE_MOCK_CONFIG.teacherAssignments.some((assignment) => assignment.section === slot.section && assignment.subject === slot.subjectCode && assignment.teacher === slot.teacher), true);
+    assert.equal(getSubject(slot.subjectCode, slot.section).teacherName, slot.teacher);
+  }
+});
+
+test('Subjects calendar leaves non-attendance dates plain and shows only three status legend items', async () => {
+  const [component, css] = await Promise.all([
+    readFile(new URL('../src/components/StudentSubjectPage.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/index.css', import.meta.url), 'utf8'),
+  ]);
+  assert.doesNotMatch(component, /legend-(?:empty|not-started|upcoming)|classification\.label\}\s*<\/span>/);
+  assert.doesNotMatch(css, /day-(?:no-class|not-started|upcoming|missing-record)|legend-(?:empty|not-started|upcoming)/);
+  assert.match(css, /\.subject-calendar \.month-day\.calendar-date-button\{[^}]*border:1px solid #CDBBAE/);
+});
+
+test('no assigned teacher has simultaneous classes across sections', () => {
+  const overlaps = (first: typeof ROUTINE_SLOTS[number], second: typeof ROUTINE_SLOTS[number]) => first.day === second.day
+    && Number(first.start.slice(0, 2)) * 60 + Number(first.start.slice(3)) < Number(second.end.slice(0, 2)) * 60 + Number(second.end.slice(3))
+    && Number(second.start.slice(0, 2)) * 60 + Number(second.start.slice(3)) < Number(first.end.slice(0, 2)) * 60 + Number(first.end.slice(3));
+  ROUTINE_SLOTS.forEach((first, index) => ROUTINE_SLOTS.slice(index + 1).forEach((second) => {
+    if (first.teacher === second.teacher) assert.equal(overlaps(first, second), false, `${first.teacher}: ${first.day} ${first.start}-${first.end} / ${second.day} ${second.start}-${second.end}`);
+  }));
+});
+
+test('Teacher and Student routines display Monday through Saturday only', () => {
+  assert.deepEqual(ROUTINE_DISPLAY_DAYS, ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']);
+  assert.equal(getRoutineForSection(ACTIVE_MOCK_CONFIG.sections[0].code).some((slot) => slot.day === 'Sun'), false);
 });
 
 test('routine table keeps a fixed grid, matching frame, and container-only narrow scrolling', async () => {
@@ -232,13 +278,13 @@ test('generated attendance includes every scheduled class through the supplied d
 
 test('generated class totals stay on target for Thursday, Sunday, and holiday dates', () => {
   const todayDates = [
-    new Date(2026, 11, 10, 23, 59, 0), // Thursday
-    new Date(2026, 11, 13, 23, 59, 0), // Sunday
-    new Date(2026, 11, 25, 23, 59, 0), // Christmas
+    new Date(2026, 11, 10, 23, 59, 0),
+    new Date(2026, 11, 13, 23, 59, 0),
+    new Date(2026, 11, 25, 23, 59, 0),
   ];
   for (const now of todayDates) {
     const generated = generateAttendanceRecords(now);
-    for (const section of ['24E1Q1', '24E1P2'] as const) {
+    for (const { code: section } of ACTIVE_MOCK_CONFIG.sections) {
       const studentId = STUDENTS.find((student) => student.section === section)!.id;
       for (const subject of SUBJECTS) {
         const rows = generated.filter((record) => record.studentId === studentId && record.subjectCode === subject.code);
@@ -254,13 +300,16 @@ test('generated class totals stay on target for Thursday, Sunday, and holiday da
         assert.ok([...statusesByDate.values()].every((statuses) => statuses.size === 1));
       }
     }
-    for (const [studentId, held] of [['s1', 36], ['s2', 36], ['s3', 36]] as const) {
+    for (const studentId of ACTIVE_MOCK_CONFIG.studentLoginIds) {
+      const target = ACTIVE_MOCK_CONFIG.students.find((student) => student.id === studentId)!.attendanceOverrides.UOSD!;
       const rows = generated.filter((record) => record.studentId === studentId && record.subjectCode === 'UOSD');
-      assert.equal(rows.length, held);
-      assert.equal(rows.filter((record) => record.status === 'Present').length, studentId === 's1' ? 25 : studentId === 's2' ? 24 : 26);
+      assert.equal(rows.length, target.held);
+      assert.equal(rows.filter((record) => record.status === 'Present').length, target.attended);
     }
-    assert.equal(generated.filter((record) => record.studentId === 's2' && record.subjectCode === 'SPIU' && record.status === 'Present').length, 24);
-    assert.equal(generated.filter((record) => record.studentId === 's2' && record.subjectCode === 'CNC' && record.status === 'Present').length, 27);
+    const junaid = ACTIVE_MOCK_CONFIG.students.find(({ name }) => name === 'Mohammed Junaid Abedin')!;
+    for (const [subjectCode, override] of Object.entries(junaid.attendanceOverrides).filter(([, item]) => item.attended !== undefined)) {
+      assert.equal(generated.filter((record) => record.studentId === junaid.id && record.subjectCode === subjectCode && record.status === 'Present').length, override.attended);
+    }
   }
 });
 
@@ -344,21 +393,20 @@ test('all calendar month totals equal each Student Dashboard subject total', () 
   }
 });
 
-test('calendar assigns holiday, class, no-class, upcoming, and not-started states', () => {
+test('calendar exposes only holiday, present, or absent states; other dates are plain', () => {
   const now = new Date(2026, 11, 9, 23, 59, 0);
   const records = generateAttendanceRecords(now).filter((record) => record.studentId === 's1' && record.subjectCode === 'UOSD');
-  const state = (key: string) => getSubjectCalendarState(new Date(`${key}T12:00:00`), 'UOSD', '24E1Q1', records, now);
-  assert.deepEqual(HOLIDAYS.map(({ date, name }) => [date, name]), [
-    ['2026-08-15', 'Independence Day'], ['2026-10-02', 'Gandhi Jayanti'], ['2026-10-20', 'Dussehra'],
-    ['2026-10-26', 'Maharishi Valmiki Jayanti'], ['2026-11-08', 'Diwali'], ['2026-12-25', 'Christmas'],
-  ]);
-  assert.equal(state('2026-10-26').state, 'holiday');
-  assert.equal(getHolidayName('2026-10-26'), 'Maharishi Valmiki Jayanti');
+  const state = (key: string) => getSubjectCalendarState(new Date(`${key}T12:00:00`), 'UOSD', ACTIVE_MOCK_CONFIG.sections[0].code, records, now);
+  assert.deepEqual(HOLIDAYS, ACTIVE_MOCK_CONFIG.app.holidays);
+  const namedHoliday = ACTIVE_MOCK_CONFIG.app.holidays.find(({ name }) => name === 'Maharishi Valmiki Jayanti')!;
+  assert.equal(state(namedHoliday.date).state, 'holiday');
+  assert.equal(getHolidayName(namedHoliday.date), namedHoliday.name);
   assert.equal(state('2026-10-25').state, 'holiday');
-  assert.equal(state('2026-11-04').state, 'no-class');
+  assert.equal(state('2026-11-04').state, 'none');
+  assert.equal(state('2026-11-04').label, '');
   assert.ok(['present', 'absent'].includes(state(records[0].date).state));
-  assert.equal(state('2026-12-10').state, 'upcoming');
-  assert.equal(state('2026-09-30').state, 'not-started');
+  assert.equal(state('2026-12-10').state, 'none');
+  assert.equal(state('2026-09-30').state, 'none');
   assert.ok(HOLIDAYS.some((holiday) => holiday.date === '2026-10-02'));
   assert.equal(getSubjectMonthTotals(2026, 9, 'UOSD', '24E1Q1', records, now).holidays, 7);
   assert.equal(getSubjectMonthTotals(2026, 10, 'UOSD', '24E1Q1', records, now).holidays, 5);
@@ -400,7 +448,7 @@ test('fixed-seed attendance represents varied, improving, and declining profiles
     return studentRows.filter((record) => record.status === 'Present').length / studentRows.length;
   };
   assert.ok(ratio('s1', rows) >= 0.9);
-  assert.ok(ratio('s11', rows) >= 0.75 && ratio('s11', rows) < 0.9);
+  assert.ok(ratio('s8', rows) >= 0.75 && ratio('s8', rows) < 0.9);
   assert.ok(ratio('s3', rows) >= 0.73 && ratio('s3', rows) <= 0.77);
   assert.ok(ratio('s10', rows) < 0.65);
   const improving = rows.filter((record) => record.studentId === 's5');

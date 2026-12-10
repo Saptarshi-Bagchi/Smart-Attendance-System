@@ -15,14 +15,14 @@ export function StudentSubjectPage({ studentId, enrollments, section, teacherEdi
   const [refresh, setRefresh] = useState(0);
   const [savedMessage, setSavedMessage] = useState('');
   const [month, setMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
-  const allSubjects = useMemo(() => enrollments.map((code) => ({ subject: getSubject(code), stats: getStats(code, [studentId]) })), [enrollments, studentId, refresh]);
+  const allSubjects = useMemo(() => enrollments.map((code) => ({ subject: getSubject(code, section), stats: getStats(code, [studentId]) })), [enrollments, studentId, section, refresh]);
   const requested = searchParams.get('subject');
   const lowest = [...allSubjects].sort((a, b) => a.stats.percentage - b.stats.percentage)[0];
   const selected = (requested && enrollments.includes(requested) ? requested : lowest?.subject.code) ?? enrollments[0];
   const list = allSubjects.filter(({ subject, stats }) => (!query || `${subject.code} ${subject.name} ${subject.teacherName}`.toLowerCase().includes(query.toLowerCase()))
     && (!belowThreshold || (stats.held > 0 && stats.percentage < ATTENDANCE_THRESHOLD)));
 
-  const subject = getSubject(selected);
+  const subject = getSubject(selected, section);
   const allSubjectRecords = useMemo(() => getRecords(selected, [studentId]), [selected, studentId, refresh]);
   const records = useMemo(() => [...allSubjectRecords]
     .sort((a, b) => a.date.localeCompare(b.date) || a.period - b.period), [allSubjectRecords]);
@@ -40,8 +40,8 @@ export function StudentSubjectPage({ studentId, enrollments, section, teacherEdi
     ? new Date(`${selectedDate}T12:00:00`).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })
     : '';
   const openSubject = (code: string) => { setSelectedDate(null); setSearchParams({ subject: code }); };
-  const summaryGuidance = guidance.kind === 'attend' ? `Attend ${guidance.value} consecutive classes to reach 75%.`
-    : guidance.kind === 'miss' ? `You may miss ${guidance.value} classes and stay at or above 75%.` : 'No classes yet.';
+  const summaryGuidance = guidance.kind === 'attend' ? `Attend ${guidance.value} consecutive classes to reach ${ATTENDANCE_THRESHOLD}%.`
+    : guidance.kind === 'miss' ? `You may miss ${guidance.value} classes and stay at or above ${ATTENDANCE_THRESHOLD}%.` : 'No classes yet.';
   const monthTotals = getSubjectMonthTotals(month.getFullYear(), month.getMonth(), selected, section, records);
   const editableSelectedDay = Boolean(teacherEditable && selectedDate && selectedDayRecords.length && isAttendanceEditableDate(selectedDate));
   const setSelectedDayStatus = (status: 'Present' | 'Absent') => {
@@ -56,7 +56,7 @@ export function StudentSubjectPage({ studentId, enrollments, section, teacherEdi
       {!teacherEditable && <aside className="subject-list-pane" aria-label="Enrolled subjects">
         <div className="subject-list-toolbar">
           <label className="subject-search"><Search size={16}/><span className="sr-only">Search subjects</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search subjects" /></label>
-          <label className="subject-below-filter"><input type="checkbox" checked={belowThreshold} onChange={(event) => setBelowThreshold(event.target.checked)} />Below 75%</label>
+          <label className="subject-below-filter"><input type="checkbox" checked={belowThreshold} onChange={(event) => setBelowThreshold(event.target.checked)} />{`Below ${ATTENDANCE_THRESHOLD}%`}</label>
         </div>
         <select className="subject-mobile-select" aria-label="Choose subject" value={selected} onChange={(event) => openSubject(event.target.value)}>
           {list.map(({ subject: rowSubject, stats: rowStats }) => <option key={rowSubject.code} value={rowSubject.code}>{rowSubject.code} · {rowStats.held ? `${rowStats.percentage}%` : 'No classes yet'}</option>)}
@@ -80,15 +80,16 @@ export function StudentSubjectPage({ studentId, enrollments, section, teacherEdi
             const classification = getSubjectCalendarState(date, selected, section, records);
             const today = localDateKey(new Date()) === key;
             const dateText = date.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
-            const ariaText = classification.detail ? `${classification.label}: ${classification.detail}` : classification.label;
-            return <button type="button" key={key} aria-label={`${dateText}. ${ariaText}. Click to view classes.`} aria-pressed={selectedDate === key} className={`month-day calendar-date-button day-${classification.state}${today ? ' today' : ''}${selectedDate === key ? ' selected-date' : ''}`} onClick={() => { setSavedMessage(''); setSelectedDate(key); }}>
+            const ariaText = classification.label ? ` ${classification.label}${classification.detail ? `: ${classification.detail}` : ''}.` : '';
+            const stateClass = classification.state === 'none' ? '' : ` day-${classification.state}`;
+            return <button type="button" key={key} aria-label={`${dateText}.${ariaText} Click to view classes.`} aria-pressed={selectedDate === key} className={`month-day calendar-date-button${stateClass}${today ? ' today' : ''}${selectedDate === key ? ' selected-date' : ''}`} onClick={() => { setSavedMessage(''); setSelectedDate(key); }}>
               <span className="calendar-date-number">{date.getDate()}</span>
               {classification.state === 'present' && <span className="calendar-status-label"><span className="calendar-label-full">Present</span><span className="calendar-label-short" aria-hidden="true">P</span></span>}
               {classification.state === 'absent' && <span className="calendar-status-label"><span className="calendar-label-full">Absent</span><span className="calendar-label-short" aria-hidden="true">A</span></span>}
-              {!['present', 'absent'].includes(classification.state) && <span className="calendar-status-label">{classification.label}</span>}
+              {classification.state === 'holiday' && <span className="calendar-status-label">Holiday</span>}
             </button>;
           })}</div></div>
-          <div className="calendar-legend"><span><i className="legend-present"/>Present</span><span><i className="legend-absent"/>Absent</span><span><i className="legend-holiday"/>Holiday</span><span><i className="legend-empty"/>No class</span><span><i className="legend-not-started"/>Not started</span><span><i className="legend-upcoming"/>Upcoming</span></div>
+          <div className="calendar-legend"><span><i className="legend-present"/>Present</span><span><i className="legend-absent"/>Absent</span><span><i className="legend-holiday"/>Holiday</span></div>
           <p className="calendar-month-total">{monthTotals.present} present · {monthTotals.absent} absent · {monthTotals.holidays} holidays</p>
         </section>
         {selectedDate && <section className="selected-day-panel" aria-live="polite"><h3>{selectedDateLabel}</h3>{selectedDayRecords.length ? <><div className="selected-day-classes">{selectedDayRecords.map((record) => <div className="selected-day-class" key={record.id}><time>{record.startTime || `Period ${record.period}`}</time><span>{record.classType}</span><strong className={record.status === 'Absent' ? 'student-low-attendance' : ''}>{record.status}</strong></div>)}</div>{teacherEditable && <div className="calendar-edit-actions"><span>{savedMessage || (editableSelectedDay ? 'Edit this subject’s attendance' : 'This date cannot be edited.')}</span><button className="secondary" disabled={!editableSelectedDay} onClick={() => setSelectedDayStatus('Present')}>Present</button><button className="secondary" disabled={!editableSelectedDay} onClick={() => setSelectedDayStatus('Absent')}>Absent</button></div>}</> : <p>No classes recorded on this date.</p>}</section>}

@@ -3,6 +3,7 @@ export type AccessAccount = {
   subjectCode?: string;
   studentId?: string;
   enrollments?: string[];
+  assignments?: Array<{ section: string; subjectCode: string }>;
 };
 
 export function clearSignedInSession(storage: Pick<Storage, 'removeItem'>) {
@@ -25,12 +26,12 @@ export function redirectForRoute(account: AccessAccount | null, pathname: string
   return null;
 }
 
-export function canEditAttendance(account: AccessAccount, subjectCode: string) {
-  return account.role === 'Teacher' && account.subjectCode === subjectCode;
+export function canEditAttendance(account: AccessAccount, subjectCode: string, section?: string) {
+  return account.role === 'Teacher' && Boolean(section && account.assignments?.some((assignment) => assignment.subjectCode === subjectCode && assignment.section === section));
 }
 
-export function canViewStudentSubject(account: AccessAccount, studentId: string, subjectCode: string) {
-  if (account.role === 'Teacher') return canEditAttendance(account, subjectCode);
+export function canViewStudentSubject(account: AccessAccount, studentId: string, subjectCode: string, section?: string) {
+  if (account.role === 'Teacher') return canEditAttendance(account, subjectCode, section);
   return account.studentId === studentId && (!account.enrollments || account.enrollments.includes(subjectCode));
 }
 

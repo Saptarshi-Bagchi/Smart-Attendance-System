@@ -2,21 +2,21 @@ import { getHolidayName, localDateKey } from '../services/holidayService.ts';
 import { getSubjectFirstClassDate, type AttendanceRecord, type AttendanceStatus } from '../services/dashboardService.ts';
 import { getRoutineForSection, routineDayForDate } from '../services/routineService.ts';
 
-export type SubjectCalendarState = 'present' | 'absent' | 'holiday' | 'no-class' | 'upcoming' | 'not-started' | 'missing-record';
+export type SubjectCalendarState = 'present' | 'absent' | 'holiday' | 'none';
 
 export function getSubjectCalendarState(date: Date, subjectCode: string, section: string, records: AttendanceRecord[], now = new Date()) {
   const key = localDateKey(date);
   const holiday = getHolidayName(date);
   if (holiday) return { state: 'holiday' as const, label: 'Holiday', detail: holiday, status: undefined, records: [] as AttendanceRecord[] };
-  if (key > localDateKey(now)) return { state: 'upcoming' as const, label: 'Upcoming', detail: '', status: undefined, records: [] as AttendanceRecord[] };
-  if (key < getSubjectFirstClassDate(section, subjectCode, now)) return { state: 'not-started' as const, label: 'Not started', detail: '', status: undefined, records: [] as AttendanceRecord[] };
+  if (key > localDateKey(now)) return { state: 'none' as const, label: '', detail: '', status: undefined, records: [] as AttendanceRecord[] };
+  if (key < getSubjectFirstClassDate(section, subjectCode, now)) return { state: 'none' as const, label: '', detail: '', status: undefined, records: [] as AttendanceRecord[] };
 
   const day = routineDayForDate(date);
   const scheduled = getRoutineForSection(section).some((slot) => slot.subjectCode === subjectCode && slot.day === day);
-  if (!scheduled) return { state: 'no-class' as const, label: 'No class', detail: '', status: undefined, records: [] as AttendanceRecord[] };
+  if (!scheduled) return { state: 'none' as const, label: '', detail: '', status: undefined, records: [] as AttendanceRecord[] };
 
   const dayRecords = records.filter((record) => record.date === key);
-  if (!dayRecords.length) return { state: 'missing-record' as const, label: 'Missing record', detail: '', status: undefined, records: dayRecords };
+  if (!dayRecords.length) return { state: 'none' as const, label: '', detail: '', status: undefined, records: dayRecords };
   const status: AttendanceStatus = dayRecords[0].status;
   return { state: status === 'Present' ? 'present' as const : 'absent' as const, label: status, detail: '', status, records: dayRecords };
 }

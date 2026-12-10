@@ -17,6 +17,19 @@ AURA is a student attendance dashboard with separate Teacher and Student modes. 
 - The student account picker contains Saptarshi Bagchi, Mohammed Junaid Abedin and Sainandan Bose; 24E1Q1 students 4–6 are Shobhini Upadhay, Nippani Meghana and Tejaswini Baral
 - All 7 subjects are enrolled for each student; attendance is generated from the clash-free routines
 
+## Mock data
+
+The active demo dataset is defined in [`src/config/mockConfig.ts`](src/config/mockConfig.ts). Edit that typed object to change mock values; validation runs when the app loads and reports problems in the console. Attendance overrides in localStorage are cleared automatically when the config content hash changes.
+
+- **App settings:** name, tagline, the attendance threshold, default room, semester label, first date used for attendance generation, and the holiday dates and names.
+- **Subjects:** code, full name, weekly timetable hours, teacher login id, and target classes held for each section. Both sections have explicit targets so the generated totals remain stable.
+- **Teachers:** display name and login id. `teacherAssignments` is the single assignment table; each entry links a teacher to one section and subject. This supports teachers with multiple subjects or a single section without duplicating subject-level ownership.
+- **Sections and routines:** each routine entry stores weekday, start and end time, subject code, room, and lab flag. Faculty is resolved from `teacherAssignments` for that exact section and subject. Validation checks class overlaps, lunch-gap crossings, room assignments, weekly subject hours, complete assignments, and teacher clashes across sections.
+- **Students:** id, name, roll number, section, enrolled subjects, attendance profile, and per-subject attendance constraints or fixed attended/held overrides. `studentLoginIds` controls which students appear in the login picker; all roster entries remain available to Teacher pages.
+- **Generator settings:** fixed random seed, mock data version, and attendance profile parameters for excellent, average, borderline, low, improving, and declining patterns.
+
+When changing the dataset, update the values in this file rather than editing generated records in a page or service. Increment `generator.mockDataVersion` when changing the generator algorithm; any content change also changes the storage hash and clears old attendance overrides once.
+
 ### Student mode (read-only)
 - See today's classes and subject attendance from the dashboard
 - Subject-wise attendance for enrolled subjects only

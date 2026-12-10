@@ -1,9 +1,9 @@
 import { useMemo } from 'react';
 import { CalendarDays } from 'lucide-react';
-import { getRoutineForSection, getRoutineForTeacher, ROUTINE_DAYS, ROUTINE_FACULTY, ROUTINE_TIME_COLUMNS, routineDayForDate, timeToMinutes, type RoutineDay, type RoutineSlot } from '../services/routineService';
+import { getRoutineForSection, getRoutineForTeacher, getRoutineTeacher, ROUTINE_DISPLAY_DAYS, ROUTINE_TIME_COLUMNS, routineDayForDate, timeToMinutes, type RoutineDay, type RoutineSlot } from '../services/routineService';
+import { ACTIVE_MOCK_CONFIG } from '../config/mockConfig.ts';
 
-const WEEKDAY_NAMES: Record<RoutineDay, string> = {
-  Sun: 'Sunday',
+const WEEKDAY_NAMES: Record<(typeof ROUTINE_DISPLAY_DAYS)[number], string> = {
   Mon: 'Monday', Tue: 'Tuesday', Wed: 'Wednesday', Thu: 'Thursday', Fri: 'Friday', Sat: 'Saturday',
 };
 const TIME_COLUMNS = ROUTINE_TIME_COLUMNS;
@@ -17,8 +17,7 @@ const displayTime = (time: string) => {
 function RoutineCell({ slots, span, isTeacher }: { slots: RoutineSlot[]; span: number; isTeacher: boolean }) {
   return <td colSpan={span} className={slots.length ? 'routine-filled-cell' : 'routine-empty-cell'}>
     {slots.map((slot) => <div className="routine-cell-class" key={slot.id}>
-      <strong>{slot.subjectCode}</strong>
-      {isTeacher && <small>{slot.section}</small>}
+      <strong className={isTeacher ? 'routine-teacher-label' : undefined}>{isTeacher ? `${slot.subjectCode} · ${slot.section}` : slot.subjectCode}</strong>
       <span>{slot.room}</span>
       {slot.isSample && !isTeacher && <small className="routine-sample-tag">Sample</small>}
     </div>)}
@@ -26,13 +25,14 @@ function RoutineCell({ slots, span, isTeacher }: { slots: RoutineSlot[]; span: n
 }
 
 function RoutineTimetable({ slots, isTeacher, section, currentDay }: { slots: RoutineSlot[]; isTeacher: boolean; section: string; currentDay: RoutineDay }) {
+  const days = ROUTINE_DISPLAY_DAYS;
   return <div className="routine-timetable-wrap" role="region" aria-label={isTeacher ? `${section} weekly routine` : 'Weekly routine timetable'} tabIndex={0}>
     <table className="routine-timetable">
       <thead><tr><th scope="col">Day</th>{TIME_COLUMNS.map(({ start, end }) => <th scope="col" key={start}>
         <span className="routine-time-range">{displayTime(start)}-{displayTime(end)}</span>
         <span className="routine-time-meridiem">{Number(start.slice(0, 2)) < 12 ? 'AM' : 'PM'}</span>
       </th>)}</tr></thead>
-      <tbody>{ROUTINE_DAYS.filter((day) => day !== 'Sun').map((day) => {
+      <tbody>{days.map((day) => {
         const daySlots = slots.filter((slot) => slot.day === day).sort((a, b) => minutes(a.start) - minutes(b.start));
         let coveredThrough = 0;
         return <tr key={day} className={day === currentDay ? 'routine-today-row' : undefined} aria-current={day === currentDay ? 'date' : undefined}>
@@ -50,8 +50,7 @@ function RoutineTimetable({ slots, isTeacher, section, currentDay }: { slots: Ro
 }
 
 function StudentFacultyList({ slots }: { slots: RoutineSlot[] }) {
-  const subjects = [...new Set(slots.map((slot) => slot.subjectCode))]
-    .map((code) => [code, ROUTINE_FACULTY[code]] as const)
+  const subjects = [...new Map(slots.map((slot) => [slot.subjectCode, getRoutineTeacher(slot.section, slot.subjectCode)] as const))]
     .filter(([, name]) => Boolean(name));
   return <div className="routine-faculty" aria-label="Faculty">
     <strong>Faculty</strong>
@@ -59,17 +58,18 @@ function StudentFacultyList({ slots }: { slots: RoutineSlot[] }) {
   </div>;
 }
 
-export function RoutinePage({ section, subjectCode }: { section?: string; subjectCode?: string }) {
-  const isTeacher = Boolean(subjectCode);
-  const slots = useMemo(() => subjectCode ? getRoutineForTeacher(subjectCode) : getRoutineForSection(section || '24E1Q1'), [section, subjectCode]);
+export function RoutinePage({ section, teacherAssignments }: { section?: string; teacherAssignments?: Array<{ section: string; subjectCode: string }> }) {
+  const isTeacher = teacherAssignments !== undefined;
+  const defaultSection = ACTIVE_MOCK_CONFIG.sections[0].code;
+  const slots = useMemo(() => teacherAssignments ? getRoutineForTeacher(teacherAssignments) : getRoutineForSection(section || defaultSection), [section, teacherAssignments, defaultSection]);
   const now = new Date();
   const dateLabel = new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(now);
   const currentDay = routineDayForDate(now);
-  const sections = isTeacher ? ['24E1Q1', '24E1P2'] : [section || '24E1Q1'];
+  const sections = isTeacher ? [...new Set((teacherAssignments ?? []).map(({ section: assignmentSection }) => assignmentSection))] : [section || defaultSection];
   const visibleSlots = isTeacher ? slots : slots.filter((slot) => slot.section === sections[0]);
   const sectionLabel = isTeacher ? sections.join(' and ') : sections[0];
 
-  return <div className={'content routine-page' + (isTeacher ? ' routine-page-teacher' : '')}>
+  return <div className="content routine-page">
     <div className="routine-date"><CalendarDays size={18} aria-hidden="true"/><time>Today · {dateLabel}</time></div>
     <RoutineTimetable slots={visibleSlots} isTeacher={isTeacher} section={sectionLabel} currentDay={currentDay}/>
     {!isTeacher && <StudentFacultyList slots={visibleSlots}/>} 

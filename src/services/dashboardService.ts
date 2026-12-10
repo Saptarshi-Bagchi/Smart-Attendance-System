@@ -1,141 +1,56 @@
-import { ROUTINE_FACULTY, ROUTINE_SLOTS, timeToMinutes, type RoutineDay } from './routineService.ts';
+import { ACTIVE_MOCK_CONFIG, MOCK_CONFIG_HASH } from '../config/mockConfig.ts';
+import { ROUTINE_SLOTS, timeToMinutes, type RoutineDay } from './routineService.ts';
 import { isHolidayDate, localDateKey } from './holidayService.ts';
 
-export const ATTENDANCE_THRESHOLD = 75;
-export const SECTIONS = ['24E1Q1', '24E1P2'] as const;
+export const ATTENDANCE_THRESHOLD = ACTIVE_MOCK_CONFIG.app.attendanceThreshold;
+export const SECTIONS = ACTIVE_MOCK_CONFIG.sections.map(({ code }) => code) as [string, string];
 export type Section = typeof SECTIONS[number];
 export type AttendanceStatus = 'Present' | 'Absent';
 export type AttendanceClassType = 'Lecture' | 'Lab';
 export type Role = 'Teacher' | 'Student';
 export type Subject = { code: string; name: string; teacherId: string; teacherName: string };
 export type Student = { id: string; roll: string; name: string; section: Section; enrollments: string[] };
-export type Account = { id: string; name: string; role: Role; subjectCode?: string; studentId?: string };
+export type TeacherSectionAssignment = { section: Section; subjectCode: string };
+export type Account = { id: string; name: string; role: Role; subjectCode?: string; studentId?: string; assignments?: TeacherSectionAssignment[] };
 export type AttendanceRecord = { id: string; studentId: string; subjectCode: string; date: string; period: number; startTime?: string; status: AttendanceStatus; classType: AttendanceClassType };
 
-export const SUBJECTS: Subject[] = [
-  ['AITW', 'Applied Internet of Things Workshop', 'teacher-aitw', ROUTINE_FACULTY.AITW],
-  ['SPIU', 'System Programming in UNIX', 'teacher-spiu', ROUTINE_FACULTY.SPIU],
-  ['UOSD', 'UNIX Operating System Design', 'teacher-uosd', ROUTINE_FACULTY.UOSD],
-  ['IPS', 'Intermediate Programming Skills', 'teacher-ips', ROUTINE_FACULTY.IPS],
-  ['IES', 'Introduction to Environmental Studies', 'teacher-ies', ROUTINE_FACULTY.IES],
-  ['RVC', 'Robotics, Vision & Control', 'teacher-rvc', ROUTINE_FACULTY.RVC],
-  ['CNC', 'Computer Network: Concepts', 'teacher-cnc', ROUTINE_FACULTY.CNC],
-].map(([code, name, teacherId, teacherName]) => ({ code, name, teacherId, teacherName }));
-
-const studentNames = [
-  'Saptarshi Bagchi', 'Mohammed Junaid Abedin', 'Sainandan Bose',
-  'Shobhini Upadhay', 'Nippani Meghana', 'Tejaswini Baral',
-  'Riya Sen', 'Arnav Mohanty', 'Ishaan Patra', 'Sneha Behera', 'Kunal Sahoo', 'Tanvi Pradhan',
-];
-export const STUDENTS: Student[] = studentNames.map((name, i) => ({
-  id: `s${i + 1}`,
-  roll: `${SECTIONS[Math.floor(i / 6)]}-${String((i % 6) + 1).padStart(2, '0')}`,
-  name,
-  section: SECTIONS[Math.floor(i / 6)],
-  enrollments: SUBJECTS.map((subject) => subject.code),
+export const SUBJECTS: Subject[] = ACTIVE_MOCK_CONFIG.subjects.map((subject) => ({
+  code: subject.code,
+  name: subject.name,
+  teacherId: ACTIVE_MOCK_CONFIG.teacherAssignments.find((assignment) => assignment.section === SECTIONS[0] && assignment.subject === subject.code)?.teacherId ?? '',
+  teacherName: ACTIVE_MOCK_CONFIG.teacherAssignments.find((assignment) => assignment.section === SECTIONS[0] && assignment.subject === subject.code)?.teacher ?? '',
 }));
+export const TEACHER_ASSIGNMENTS = ACTIVE_MOCK_CONFIG.teacherAssignments.map(({ teacherId, teacher, section, subject }) => ({ teacherId, teacher, section: section as Section, subjectCode: subject }));
+export function getTeacherAssignment(section: string, subjectCode: string) {
+  return TEACHER_ASSIGNMENTS.find((assignment) => assignment.section === section && assignment.subjectCode === subjectCode);
+}
+export function getTeacherAssignments(teacherId: string) {
+  return TEACHER_ASSIGNMENTS.filter((assignment) => assignment.teacherId === teacherId);
+}
+export const STUDENTS: Student[] = ACTIVE_MOCK_CONFIG.students.map(({ id, rollNumber, name, section, enrollments }) => ({ id, roll: rollNumber, name, section: section as Section, enrollments: [...enrollments] }));
 export const ACCOUNTS: Account[] = [
-  ...SUBJECTS.map((subject) => ({ id: subject.teacherId, name: subject.teacherName, role: 'Teacher' as const, subjectCode: subject.code })),
-  ...STUDENTS.slice(0, 3).map((student) => ({ id: `student-${student.id}`, name: student.name, role: 'Student' as const, studentId: student.id })),
+  ...ACTIVE_MOCK_CONFIG.teachers.map((teacher) => {
+    const assignments = getTeacherAssignments(teacher.id).map(({ section, subjectCode }) => ({ section, subjectCode }));
+    return { id: teacher.loginId, name: teacher.name, role: 'Teacher' as const, assignments, subjectCode: new Set(assignments.map(({ subjectCode }) => subjectCode)).size === 1 ? assignments[0]?.subjectCode : undefined };
+  }),
+  ...ACTIVE_MOCK_CONFIG.studentLoginIds.map((id) => STUDENTS.find((student) => student.id === id)).filter((student): student is Student => Boolean(student)).map((student) => ({ id: `student-${student.id}`, name: student.name, role: 'Student' as const, studentId: student.id })),
 ];
 
-export const ATTENDANCE_START_DATE = '2026-07-01';
-export const ATTENDANCE_RANDOM_SEED = 240126;
-export const MAIN_SECTION_CLASS_TOTALS = { AITW: 40, CNC: 38, UOSD: 36, SPIU: 34, RVC: 33, IPS: 32, IES: 30 } as const;
+export const ATTENDANCE_START_DATE = ACTIVE_MOCK_CONFIG.app.attendanceStartDate;
+export const ATTENDANCE_RANDOM_SEED = ACTIVE_MOCK_CONFIG.generator.randomSeed;
+export const MAIN_SECTION_CLASS_TOTALS = ACTIVE_MOCK_CONFIG.subjects.reduce<Record<string, number>>((totals, subject) => { totals[subject.code] = subject.targetClassesHeld[SECTIONS[0]]; return totals; }, {});
 const storageKey = 'attendance-dashboard-routine-v4-overrides';
-const obsoleteAttendanceStorageKey = 'attendance-dashboard-routine-v3-overrides';
-const targetScheduleResetKey = 'attendance-dashboard-target-schedule-v1-reset';
-const resetKey = 'attendance-dashboard-routine-v3-reset';
-const legacyKey = 'attendance-dashboard-v4-records';
-const dailyStatusResetKey = 'attendance-dashboard-daily-status-reset-v1';
-const rosterResetKey = 'attendance-dashboard-two-section-roster-reset-v1';
-const routineNamesResetKey = 'attendance-dashboard-routine-shifts-names-reset-v1';
-const attendanceProfilesResetKey = 'attendance-dashboard-teacher-attendance-profiles-reset-v1';
-const subjectCalendarResetKey = 'attendance-dashboard-subject-calendar-reset-v1';
-
-function resetOutdatedTargetScheduleOnce() {
+const configHashKey = 'aura.mock-config-hash';
+function resetStoredMockDataForConfig() {
   try {
-    if (localStorage.getItem(targetScheduleResetKey) !== 'done') {
-      localStorage.removeItem(obsoleteAttendanceStorageKey);
-      localStorage.removeItem(storageKey);
-      localStorage.setItem(targetScheduleResetKey, 'done');
+    if (typeof localStorage === 'undefined') return;
+    if (localStorage.getItem(configHashKey) !== MOCK_CONFIG_HASH) {
+      for (const key of [storageKey, 'attendance-dashboard-routine-v3-overrides', 'attendance-dashboard-routine-v2-overrides', 'attendance-dashboard-routine-v1-overrides', 'attendance-dashboard-v4-records', 'attendance-dashboard-v5-routine-records']) localStorage.removeItem(key);
+      localStorage.setItem(configHashKey, MOCK_CONFIG_HASH);
     }
-  } catch { /* Storage may be unavailable in a restricted browser context. */ }
+  } catch { console.warn('[AURA mock config] Stored mock data could not be reset; continuing with generated records.'); }
 }
-resetOutdatedTargetScheduleOnce();
-
-function resetLegacyMockDataOnce() {
-  try {
-    if (localStorage.getItem(resetKey) !== 'done') {
-      localStorage.removeItem?.(legacyKey);
-      localStorage.removeItem?.('attendance-dashboard-v5-routine-records');
-      localStorage.removeItem?.('attendance-dashboard-routine-v1-overrides');
-      localStorage.removeItem?.('attendance-dashboard-routine-v2-overrides');
-      localStorage.removeItem?.('attendance-dashboard-routine-v3-overrides');
-      localStorage.removeItem?.('attendance-account');
-      localStorage.setItem(resetKey, 'done');
-    }
-  } catch { /* Storage may be unavailable in a restricted browser context. */ }
-}
-resetLegacyMockDataOnce();
-
-function resetOldAttendanceOverridesOnce() {
-  try {
-    if (localStorage.getItem(dailyStatusResetKey) !== 'done') {
-      localStorage.removeItem(storageKey);
-      localStorage.setItem(dailyStatusResetKey, 'done');
-    }
-  } catch { /* Storage may be unavailable in a restricted browser context. */ }
-}
-resetOldAttendanceOverridesOnce();
-
-function resetOldRosterDataOnce() {
-  try {
-    if (localStorage.getItem(rosterResetKey) !== 'done') {
-      localStorage.removeItem(storageKey);
-      localStorage.setItem(rosterResetKey, 'done');
-    }
-  } catch { /* Storage may be unavailable in a restricted browser context. */ }
-}
-resetOldRosterDataOnce();
-
-function resetOldShiftRoutineDataOnce() {
-  try {
-    if (localStorage.getItem(routineNamesResetKey) !== 'done') {
-      const stored = localStorage.getItem(storageKey);
-      if (stored) {
-        const parsed: unknown = JSON.parse(stored);
-        if (Array.isArray(parsed)) {
-          const currentStudentIds = new Set(STUDENTS.map((student) => student.id));
-          const currentStudentRecords = parsed.filter((record) => record && typeof record.studentId === 'string' && currentStudentIds.has(record.studentId));
-          localStorage.setItem(storageKey, JSON.stringify(currentStudentRecords));
-        } else localStorage.removeItem(storageKey);
-      }
-      localStorage.setItem(routineNamesResetKey, 'done');
-    }
-  } catch { /* Storage may be unavailable in a restricted browser context. */ }
-}
-resetOldShiftRoutineDataOnce();
-
-function resetOldTeacherAttendanceProfilesOnce() {
-  try {
-    if (localStorage.getItem(attendanceProfilesResetKey) !== 'done') {
-      localStorage.removeItem(storageKey);
-      localStorage.setItem(attendanceProfilesResetKey, 'done');
-    }
-  } catch { /* Storage may be unavailable in a restricted browser context. */ }
-}
-resetOldTeacherAttendanceProfilesOnce();
-
-function resetOldSubjectCalendarDataOnce() {
-  try {
-    if (localStorage.getItem(subjectCalendarResetKey) !== 'done') {
-      localStorage.removeItem(storageKey);
-      localStorage.setItem(subjectCalendarResetKey, 'done');
-    }
-  } catch { /* Storage may be unavailable in a restricted browser context. */ }
-}
-resetOldSubjectCalendarDataOnce();
+resetStoredMockDataForConfig();
 
 const dateKey = localDateKey;
 const weekday: Record<number, RoutineDay> = { 1: 'Mon', 2: 'Tue', 3: 'Wed', 4: 'Thu', 5: 'Fri', 6: 'Sat' };
@@ -150,9 +65,7 @@ const seededUnit = (seed: string) => {
 };
 
 export function getSubjectTargetClassTotal(section: string, subjectCode: string) {
-  if (section === '24E1Q1') return MAIN_SECTION_CLASS_TOTALS[subjectCode as keyof typeof MAIN_SECTION_CLASS_TOTALS] ?? 0;
-  if (section === '24E1P2') return 30 + Math.floor(seededUnit(`section-count|${section}|${subjectCode}`) * 11);
-  return 0;
+  return ACTIVE_MOCK_CONFIG.subjects.find((subject) => subject.code === subjectCode)?.targetClassesHeld[section] ?? 0;
 }
 
 export function getSubjectStartOccurrence(section: string, subjectCode: string, now = new Date()) {
@@ -183,14 +96,18 @@ export function getSubjectFirstClassDate(section: string, subjectCode: string, n
 }
 
 function attendanceTarget(studentIndex: number, subjectIndex: number, progress: number) {
-  const variation = (((studentIndex * 3 + subjectIndex * 5) % 5) - 2) * 0.01;
-  switch (studentIndex % 6) {
-    case 0: return 0.94 + variation;
-    case 1: return 0.84 + variation;
-    case 2: return 0.73 + ((studentIndex + subjectIndex) % 5) * 0.01;
-    case 3: return 0.57 + Math.abs(variation);
-    case 4: return Math.min(0.97, 0.54 + progress * 0.43 + variation);
-    default: return Math.max(0.55, 0.98 - progress * 0.42 + variation);
+  const profile = ACTIVE_MOCK_CONFIG.students[studentIndex]?.profile;
+  const parameters = profile ? ACTIVE_MOCK_CONFIG.generator.profileParameters[profile] : undefined;
+  if (!profile || !parameters) return 0;
+  const variationRange = parameters.variation ?? 0;
+  const variation = (((studentIndex * 3 + subjectIndex * 5) % ACTIVE_MOCK_CONFIG.generator.borderlineVariationSteps) - 2) * variationRange;
+  switch (profile) {
+    case 'excellent':
+    case 'average': return (parameters.base ?? 0) + variation;
+    case 'borderline': return (parameters.base ?? 0) + ((studentIndex + subjectIndex) % ACTIVE_MOCK_CONFIG.generator.borderlineVariationSteps) * (parameters.step ?? 0);
+    case 'low': return (parameters.base ?? 0) + Math.abs(variation);
+    case 'improving': return Math.min(parameters.cap ?? 1, (parameters.base ?? 0) + progress * (parameters.progressFactor ?? 0) + variation);
+    case 'declining': return Math.max(parameters.floor ?? 0, (parameters.base ?? 0) - progress * (parameters.progressFactor ?? 0) + variation);
   }
 }
 
@@ -265,9 +182,7 @@ function generateLegacyAttendanceRecords(now = new Date()): AttendanceRecord[] {
     for (const [subjectIndex, subject] of SUBJECTS.entries()) {
       const groupKey = `${section}|${subject.code}`;
       const available = scheduledHours.get(groupKey) ?? [];
-      const targetCount = section === '24E1Q1'
-        ? MAIN_SECTION_CLASS_TOTALS[subject.code as keyof typeof MAIN_SECTION_CLASS_TOTALS]
-        : 30 + Math.floor(seededUnit(`section-count|${section}|${subject.code}`) * 11);
+      const targetCount = getSubjectTargetClassTotal(section, subject.code);
       if (available.length < targetCount) throw new Error(`Only ${available.length} valid classes are available for ${section} ${subject.code}; ${targetCount} requested.`);
       const selected = Array.from({ length: targetCount }, (_, index) => available[Math.floor(((index + 0.5) * available.length) / targetCount)]);
       for (const [studentIndexInSection, student] of STUDENTS.filter((item) => item.section === section).entries()) {
@@ -289,7 +204,7 @@ function generateLegacyAttendanceRecords(now = new Date()): AttendanceRecord[] {
   const borderlineGroups = new Map<string, AttendanceRecord[]>();
   for (const record of result) {
     const studentIndex = Number(record.studentId.slice(1)) - 1;
-    if (studentIndex % 6 !== 2) continue;
+    if (ACTIVE_MOCK_CONFIG.students[studentIndex]?.profile !== 'borderline') continue;
     const groupKey = `${record.studentId}|${record.subjectCode}`;
     const group = borderlineGroups.get(groupKey) ?? [];
     group.push(record);
@@ -304,24 +219,7 @@ function generateLegacyAttendanceRecords(now = new Date()): AttendanceRecord[] {
     group.forEach((record, index) => { record.status = index < presentCount ? 'Present' : 'Absent'; });
   }
 
-  for (const [studentId, attendedCount] of [['s1', 25], ['s2', 24], ['s3', 26]] as const) {
-    const uosdRecords = result.filter((record) => record.studentId === studentId && record.subjectCode === 'UOSD')
-      .sort((a, b) => seededUnit(`UOSD-exact|${ATTENDANCE_RANDOM_SEED}|${a.id}`) - seededUnit(`UOSD-exact|${ATTENDANCE_RANDOM_SEED}|${b.id}`));
-    if (uosdRecords.length !== 36) throw new Error(`Expected 36 UOSD classes for ${studentId}; found ${uosdRecords.length}.`);
-    uosdRecords.forEach((record, index) => { record.status = index < attendedCount ? 'Present' : 'Absent'; });
-  }
-  for (const studentId of ['s4', 's5']) {
-    for (const subject of SUBJECTS) {
-      const held = result.filter((record) => record.studentId === studentId && record.subjectCode === subject.code).length;
-      setDailyAttendanceTotal(result, studentId, subject.code, Math.ceil(held * 0.77), studentId === 's5');
-    }
-  }
-  const junaidTargets: Record<string, number> = { UOSD: 24, SPIU: 24, CNC: 27 };
-  for (const subject of SUBJECTS) {
-    const held = result.filter((record) => record.studentId === 's2' && record.subjectCode === subject.code).length;
-    const target = junaidTargets[subject.code] ?? Math.ceil(held * ATTENDANCE_THRESHOLD / 100);
-    setDailyAttendanceTotal(result, 's2', subject.code, target);
-  }
+  applyConfiguredAttendanceOverrides(result);
   normalizeDailyStatuses(result);
   return result;
 }
@@ -392,29 +290,25 @@ export function generateAttendanceRecords(now = new Date()): AttendanceRecord[] 
     }
   }
 
-  const preservedCounts: Record<string, Record<string, number>> = {
-    s1: { UOSD: 25, SPIU: 31, CNC: 34 },
-    s2: { UOSD: 24, SPIU: 24, CNC: 27 },
-    s3: { AITW: 30, UOSD: 26, SPIU: 26, CNC: 29 },
-  };
-  for (const [studentId, subjects] of Object.entries(preservedCounts)) {
-    for (const [subjectCode, attended] of Object.entries(subjects)) setDailyAttendanceTotal(result, studentId, subjectCode, attended);
-  }
-  for (const studentId of ['s4', 's5']) {
-    for (const subject of SUBJECTS) {
-      const held = result.filter((record) => record.studentId === studentId && record.subjectCode === subject.code).length;
-      setDailyAttendanceTotal(result, studentId, subject.code, Math.ceil(held * 0.77), studentId === 's5');
-    }
-  }
-  for (const subject of SUBJECTS) {
-    const held = result.filter((record) => record.studentId === 's2' && record.subjectCode === subject.code).length;
-    const target = preservedCounts.s2[subject.code] ?? Math.ceil(held * ATTENDANCE_THRESHOLD / 100);
-    setDailyAttendanceTotal(result, 's2', subject.code, target);
-  }
+  applyConfiguredAttendanceOverrides(result);
   normalizeDailyStatuses(result);
   const validResult = result.filter((record) => record.date <= todayKey && !isHolidayDate(record.date));
   if (validResult.length !== result.length) console.warn('Invalid future or holiday attendance records were excluded from the generated data.');
   return validResult;
+}
+
+function applyConfiguredAttendanceOverrides(result: AttendanceRecord[]) {
+  for (const student of ACTIVE_MOCK_CONFIG.students) {
+    for (const [subjectCode, override] of Object.entries(student.attendanceOverrides)) {
+      const matching = result.filter((record) => record.studentId === student.id && record.subjectCode === subjectCode);
+      const held = override.held ?? matching.length;
+      const attended = override.attended ?? (override.minimumPercent === undefined ? undefined : Math.ceil(held * override.minimumPercent / 100));
+      if (override.held !== undefined && matching.length !== override.held) {
+        console.warn(`[AURA mock config] ${student.name} ${subjectCode} has ${matching.length} generated classes; configured override expected ${override.held}.`);
+      }
+      if (attended !== undefined) setDailyAttendanceTotal(result, student.id, subjectCode, attended, override.preferLatest);
+    }
+  }
 }
 
 function normalizeDailyStatuses(attendance: AttendanceRecord[]) {
@@ -434,8 +328,6 @@ function normalizeDailyStatuses(attendance: AttendanceRecord[]) {
       day.push(record);
       dates.set(record.date, day);
     }
-
-    // Keep each student's attended total while making every subject/date one status.
     let choices = new Map<number, { changes: number; days: boolean[] }>([[0, { changes: 0, days: [] }]]);
     const dayGroups = [...dates.entries()].sort(([a], [b]) => a.localeCompare(b));
     for (const [date, dayRecords] of dayGroups) {
@@ -486,9 +378,13 @@ let records: AttendanceRecord[] = [
   ...generatedRecords.filter((record) => !overrideIds.has(record.id)),
   ...overrides,
 ];
-const persist = () => { try { localStorage.setItem(storageKey, JSON.stringify(overrides)); } catch { /* Keep current edits in memory if storage is full or blocked. */ } };
+const persist = () => { try { localStorage.setItem(storageKey, JSON.stringify(overrides)); } catch { } };
 
-export const getSubject = (code: string) => SUBJECTS.find((subject) => subject.code === code) ?? SUBJECTS[0];
+export const getSubject = (code: string, section = SECTIONS[0]) => {
+  const subject = SUBJECTS.find((item) => item.code === code) ?? SUBJECTS[0];
+  const assignment = getTeacherAssignment(section, subject.code);
+  return { ...subject, teacherId: assignment?.teacherId ?? subject.teacherId, teacherName: assignment?.teacher ?? subject.teacherName };
+};
 export const getStudent = (id: string) => STUDENTS.find((student) => student.id === id) ?? STUDENTS[0];
 export const getRecords = (subjectCode: string, studentIds?: string[]) => records.filter((record) => record.subjectCode === subjectCode && (!studentIds || studentIds.includes(record.studentId)));
 export const getStats = (subjectCode: string, studentIds?: string[]) => {
