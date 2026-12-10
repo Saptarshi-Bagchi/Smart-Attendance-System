@@ -5,18 +5,24 @@ AURA is a student attendance dashboard with separate Teacher and Student modes. 
 ## Features
 
 ### Teacher mode
-- Choose a section and view its student roster
-- Mark and edit attendance
-- Search and filter students, including those below 75%
-- Export attendance as CSV
-- Compare sections in Analytics and view the teaching routine
+- Dashboard with section tabs for 24E1Q1 and 24E1P2
+- Search students and filter below 75% in the selected section
+- Open a student's subject attendance calendar and edit past records
+- Mark or edit attendance for scheduled classes in either section
+- View the teacher's own subject in one compact timetable combining both sections
+- Each of 7 teachers is scoped to their assigned subject and both sections
+
+### Seed data
+- 2 sections with 6 students each (12 students total)
+- The student account picker contains Saptarshi Bagchi, Mohammed Junaid Abedin and Sainandan Bose; 24E1Q1 students 4–6 are Shobhini Upadhay, Nippani Meghana and Tejaswini Baral
+- All 7 subjects are enrolled for each student; attendance is generated from the clash-free routines
 
 ### Student mode (read-only)
 - See today's classes and subject attendance from the dashboard
 - Subject-wise attendance for enrolled subjects only
 - Guidance on classes needed to recover when a subject is below 75%
 - Select a calendar date to review that day's subject classes
-- Weekly class routine
+- Routine page with one Monday-to-Saturday, 10-slot timetable, today's row highlighted, and faculty list below the Student table
 
 ## Subjects
 

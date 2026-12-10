@@ -1,5 +1,14 @@
 export const ROUTINE_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
+export const ROUTINE_TIME_COLUMNS = [
+  { start: '08:00', end: '09:00' }, { start: '09:00', end: '10:00' },
+  { start: '10:00', end: '11:00' }, { start: '11:00', end: '12:00' },
+  { start: '12:00', end: '13:00' }, { start: '13:50', end: '14:50' },
+  { start: '14:50', end: '15:50' }, { start: '15:50', end: '16:50' },
+  { start: '16:50', end: '17:50' }, { start: '17:50', end: '18:50' },
+] as const;
+
 export type RoutineDay = typeof ROUTINE_DAYS[number];
+export const routineDayForDate = (date: Date): RoutineDay => ROUTINE_DAYS[(date.getDay() + 6) % 7];
 export type RoutineSlot = {
   id: string;
   section: string;
@@ -51,7 +60,8 @@ const official: RoutineSlot[] = officialEntries.map(([day, start, end, subjectCo
 const weeklyHours = { AITW: 8, CNC: 5, UOSD: 4, SPIU: 4, RVC: 4, IPS: 3, IES: 2 } as const;
 
 function createSampleRoutines(): RoutineSlot[] {
-  const sections = ['B', 'C', 'D'];
+  const sections = ['24E1P2'];
+  const shiftStarts = ['08:00', '09:00', '10:00', '11:00', '12:00', '13:50', '14:50', '15:50', '16:50', '17:50'];
   const events = sections.flatMap((section) => Object.entries(weeklyHours).flatMap(([subjectCode, hours]) => Array.from({ length: hours }, (_, unit) => ({ section, subjectCode, unit }))));
   events.sort((a, b) => weeklyHours[b.subjectCode as keyof typeof weeklyHours] - weeklyHours[a.subjectCode as keyof typeof weeklyHours]
     || sections.indexOf(a.section) - sections.indexOf(b.section)
@@ -61,11 +71,11 @@ function createSampleRoutines(): RoutineSlot[] {
   const samples: RoutineSlot[] = [];
 
   events.forEach((event, index) => {
-    const candidates: RoutineSlot[] = ROUTINE_DAYS.slice(0, 6).flatMap((day) => Array.from({ length: 11 }, (_, hour) => {
-      const start = hour + 8;
+    const candidates: RoutineSlot[] = ROUTINE_DAYS.slice(0, 6).flatMap((day) => shiftStarts.map((start) => {
+      const endMinute = minutes(start) + 60;
       return {
         id: `sample-${event.section}-${event.subjectCode}-${event.unit + 1}`,
-        section: event.section, day, start: toTime(start * 60), end: toTime((start + 1) * 60),
+        section: event.section, day, start, end: toTime(endMinute),
         subjectCode: event.subjectCode, teacher: ROUTINE_FACULTY[event.subjectCode], room: 'E-408', isLab: false, isSample: true,
       } satisfies RoutineSlot;
     }));
